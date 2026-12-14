@@ -54,7 +54,12 @@ the current `master` branch, when checking a published hash.
 
 ## WinGet publication
 
-Published records in the WinGet community source (`ThomasSmistad.Vordr`, referencing each existing GitHub release MSI unchanged — these are **MSI hashes**, not the executable hashes above):
+Vordr 1.1.2 was submitted to WinGet on 2026-12-14 in
+[PR #506567](https://github.com/microsoft/winget-pkgs/pull/506567).
+Both architectures use the published universal MSI above.
+
+The table lists confirmed WinGet publications of `ThomasSmistad.Vordr`.
+Each hash identifies the MSI from the corresponding GitHub release.
 
 | Version | Published | PR | Architectures | SHA-256 of GitHub release MSI |
 |---|---|---|---|---|
