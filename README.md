@@ -151,9 +151,9 @@ Released under the [MIT License](LICENSE.txt).
 
 Vordr is developed using AI, with the following models contributing to its code, quality, and security—backed by deterministic builds, independent reference verifiers, and automated test gates on every change:
 
-- Anthropic Opus 4.8-5.5
-- Fable 5-5.1
+- Anthropic Claude Opus 4.8-5.5
+- Anthropic Fable 5-5.1
 - Moonshot Kimi K3
-- ChatGPT 6 Astra
+- OpenAI ChatGPT 6-6.3 Astra
 - Google Gemini 4 Carbon
 - Google Gemini 4 Neon
