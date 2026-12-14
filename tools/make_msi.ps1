@@ -94,6 +94,8 @@ $Policies = @(
     @{ Prop="VORDR_SECUREUNLOCK";    UserProp="VORDR_USER_SECUREUNLOCK";    Value="SecureUnlock";    Comp="PolSecUnlock";    UserComp="DefSecUnlock";    Guid="{71D60D6C-C613-4D0E-BA73-4DB5FE8BD552}"; UserGuid="{3C60AE32-7D41-4FB3-B05C-81AD3E4F6003}"; Range="0/1";     Default="1";   Doc="type the master password on an isolated desktop" }
     @{ Prop="VORDR_TPMUNLOCK";       UserProp="VORDR_USER_TPMUNLOCK";       Value="TpmUnlock";       Comp="PolTpmUnlock";    UserComp="DefTpmUnlock";    Guid="{E644B890-A962-45CA-923D-B1C721BBAF5A}"; UserGuid="{4D71BF43-8E52-40C4-816D-92BE4F507104}"; Range="0/1";     Default="1";   Doc="allow TPM convenience unlock" }
     @{ Prop="VORDR_TPMREQUIREHELLO"; UserProp="VORDR_USER_TPMREQUIREHELLO"; Value="TpmRequireHello"; Comp="PolTpmHello";     UserComp="DefTpmHello";     Guid="{DABA9DC0-F726-41CE-9291-45D3ED06D498}"; UserGuid="{5E82C054-9F63-41D5-927E-A3CF50618205}"; Range="0/1";     Default="0";   Doc="require Hello/PIN for TPM unlock" }
+    @{ Prop="VORDR_TPMMINRSABITS";   UserProp="VORDR_USER_TPMMINRSABITS";   Value="TpmMinRsaBits";   Comp="PolTpmMinRsa";    UserComp="DefTpmMinRsa";    Guid="{339862F3-2A98-4659-A2A9-CD18A1331FC9}"; UserGuid="{26EBD065-46E8-4D5F-ADFE-C13DCB651501}"; Range="2048/3072/4096"; Default="2048"; Doc="minimum RSA key size for TPM and Windows Hello, in bits" }
+    @{ Prop="VORDR_HELLOBLOCKP256";  UserProp="VORDR_USER_HELLOBLOCKP256";  Value="HelloBlockP256";  Comp="PolHelloBlockP256"; UserComp="DefHelloBlockP256"; Guid="{D7F8C71D-A363-471F-A484-9A5E7A2BADE6}"; UserGuid="{7AC51252-A774-4537-B833-5641D725BDD6}"; Range="0-2"; Default="1"; Doc="block P-256 in Hello. All also blocks credentials of unknown type" }
     @{ Prop="VORDR_CLIPSECONDS";     UserProp="VORDR_USER_CLIPSECONDS";     Value="ClipSeconds";     Comp="PolClipSecs";     UserComp="DefClipSecs";     Guid="{0E7CC768-6CA6-492F-8283-A22866EDDADE}"; UserGuid="{6F93D165-A074-42E6-A38F-B4D061729306}"; Range="0-3600";  Default="20";  Doc="clipboard auto-clear delay, 0 = never copy-and-forget" }
     @{ Prop="VORDR_IDLELOCKMIN";     UserProp="VORDR_USER_IDLELOCKMIN";     Value="IdleLockMin";     Comp="PolIdleLock";     UserComp="DefIdleLock";     Guid="{065AAA8F-F053-4F6D-83EE-2F6CC73F6A2E}"; UserGuid="{70A4E276-B185-43F7-B490-C5E17283A407}"; Range="0-1440";  Default="10";  Doc="idle minutes before auto-lock, 0 = off" }
     @{ Prop="VORDR_LOCKONWINLOCK";   UserProp="VORDR_USER_LOCKONWINLOCK";   Value="LockOnWinLock";   Comp="PolWinLock";      UserComp="DefWinLock";      Guid="{7DCACD47-C2DD-4E02-BA29-5BFA6C1B5258}"; UserGuid="{81B5F387-C296-4408-85A1-D6F28394B508}"; Range="0/1";     Default="1";   Doc="lock the vault when Windows locks" }
@@ -417,7 +419,7 @@ try {
     # install, which for a password manager is how you would delete someone's
     # vault.  Its absence is the safeguard - do not add it.
 
-    # --- interactive UI metadata for all 16 HKLM policies --------------------
+    # --- interactive UI metadata for all HKLM policies --------------------
     # Driven by a master-detail ListBox + right-side inspector (enforce/lock
     # checkbox + typed value control).  None of the VORDR_* properties receive
     # defaults in the Property table, so silent /qn installs write zero policy
@@ -428,6 +430,10 @@ try {
         "SecureUnlock"       = @{ Title="Secure Unlock desktop";      Kind="bool" }
         "TpmUnlock"          = @{ Title="TPM convenience unlock";     Kind="bool" }
         "TpmRequireHello"    = @{ Title="Windows Hello for TPM";      Kind="bool" }
+        "TpmMinRsaBits"      = @{ Title="Minimum RSA key size";       Kind="enum"; Items=@(
+            @("2048","2048 bits (default)"),@("3072","3072 bits"),@("4096","4096 bits")) }
+        "HelloBlockP256"     = @{ Title="Block P-256 in Hello";       Kind="enum"; Items=@(
+            @("0","Off"),@("1","New credentials (default)"),@("2","All credentials")) }
         "ClipSeconds"        = @{ Title="Clipboard auto-clear (sec)"; Kind="int";  Min=0; Max=3600 }
         "IdleLockMin"        = @{ Title="Idle auto-lock (min)";       Kind="int";  Min=0; Max=1440 }
         "LockOnWinLock"      = @{ Title="Lock on Windows lock";       Kind="bool" }
@@ -534,9 +540,11 @@ try {
     function Add-PolicyLaunchGuards([string]$propName, [string]$range, [int]$defVal) {
         $desc = "{0} must be a valid integer in {1}." -f $propName, $range
         $condList = @()
-        if ($range -eq "0/1") {
-            if ($defVal -lt 0 -or $defVal -gt 1) { throw ("policy {0} Default {1} outside 0/1" -f $propName, $defVal) }
-            $condList += ("(NOT {0}) OR ({0} = `"0`") OR ({0} = `"1`")" -f $propName)
+        if ($range -match '^\d+(?:/\d+)+$') {
+            $choices = $range -split '/'
+            if ($choices -notcontains [string]$defVal) { throw ("policy {0} Default {1} outside {2}" -f $propName, $defVal, $range) }
+            $terms = @("NOT $propName") + ($choices | ForEach-Object { "($propName = `"$_`")" })
+            $condList += ($terms -join " OR ")
         } elseif ($range -match '^(\d+)-(\d+)$') {
             $lo = [int]$Matches[1]; $hi = [int]$Matches[2]
             if ($defVal -lt $lo -or $defVal -gt $hi) { throw ("policy {0} Default {1} outside {2}" -f $propName, $defVal, $range) }
@@ -1234,7 +1242,7 @@ try {
     Add-Evt "BrowseDlg" "OK"        "EndDialog"        "Return"            "1" 2
     Add-Evt "BrowseDlg" "Cancel"    "EndDialog"        "Return"            "1" 1
 
-    # 4) PolicyDlg (master-detail ListBox for all 16 settings: edit user default in HKCU or Lock in HKLM)
+    # 4) PolicyDlg (master-detail ListBox for all settings: edit user default in HKCU or Lock in HKLM)
     Add-Dialog "PolicyDlg" 370 270 $DLG_MODAL $DLG_TITLE "PolList" "Next" "Cancel"
     Add-Ctrl "PolicyDlg" "TopArt"      "Bitmap"   0   0   370 44  1          ""           "BmpTop" ""
     Add-Ctrl "PolicyDlg" "BannerTitle" "Text"     16  7   290 16  $TXT_TRANS ""           "{\VordrFontBanner}Settings & Policy (Optional)" ""

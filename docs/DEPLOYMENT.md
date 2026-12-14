@@ -103,7 +103,7 @@ every registry value has an MSI property or a visible policy-lock indicator.
 
 ## Properties
 
-Sixteen public MSI properties map to DWORD settings. Defaults apply only when
+Eighteen public MSI properties map to DWORD settings. Defaults apply only when
 no valid setting exists; the installer does not write defaults automatically.
 
 | Property | Registry value | Range | Vordr's default | Effect |
@@ -113,6 +113,8 @@ no valid setting exists; the installer does not write defaults automatically.
 | `VORDR_SECUREUNLOCK` | `SecureUnlock` | 0/1 | 1 | type the master password on an isolated desktop |
 | `VORDR_TPMUNLOCK` | `TpmUnlock` | 0/1 | 1 | allow TPM convenience unlock |
 | `VORDR_TPMREQUIREHELLO` | `TpmRequireHello` | 0/1 | 0 | request provider confirmation for TPM unlock |
+| `VORDR_TPMMINRSABITS` | `TpmMinRsaBits` | 2048/3072/4096 | 2048 | minimum RSA key size for TPM and Windows Hello |
+| `VORDR_HELLOBLOCKP256` | `HelloBlockP256` | 0..2 | 1 | block P-256 in Hello for no credentials (0), new credentials (1), or all credentials including unknown key types (2) |
 | `VORDR_CLIPSECONDS` | `ClipSeconds` | 0–3600 | 20 | clipboard auto-clear delay, seconds |
 | `VORDR_IDLELOCKMIN` | `IdleLockMin` | 0–1440 | 10 | idle minutes before auto-lock, 0 = off |
 | `VORDR_LOCKONWINLOCK` | `LockOnWinLock` | 0/1 | 1 | lock the vault when Windows locks |
@@ -127,7 +129,7 @@ no valid setting exists; the installer does not write defaults automatically.
 
 `ui_anim` (DWORD under `HKLM\SOFTWARE\Vordr`) fixes Settings > Animations: 0
 follows Windows' "Animation effects" switch (the default), 1 always animates, 2
-never does. Five additional `REG_DWORD` values under `HKLM\SOFTWARE\Vordr` enforce
+never does. The following `REG_DWORD` values under `HKLM\SOFTWARE\Vordr` enforce
 PIN secret rules and granular TPM unlock policy (locking their corresponding Settings
 controls in the same fail-closed manner):
 
@@ -146,7 +148,7 @@ or disable screen-capture exclusion (`polkat`). When `AllowUncVault` is `0`
 `CreateFileW` and rejects junctions or mapped drives whose resolved handle path
 (`GetFinalPathNameByHandleW`) points to UNC storage.
 
-For the 14 settings that Vordr also reads from `HKCU\SOFTWARE\Vordr` (all except the
+For the 16 MSI settings that Vordr also reads from `HKCU\SOFTWARE\Vordr` (all except the
 `HKLM`-only `AllowUncVault` and `AllowScreenCapture`), parallel `VORDR_USER_<NAME>`
 properties (for example `VORDR_USER_PWMINLEN=24`) seed unlocked user defaults in the
 installing user's `HKCU\SOFTWARE\Vordr` hive. Those components carry the MSI `Permanent`
@@ -181,6 +183,20 @@ also clamps direct registry edits:
 | `TpmPinMaxAttempts` | 20 | **3** — the default, not 1 |
 | `PinMinLen` | 32 | **6** when 0; 4 when 1–3 |
 | the 0/1 values | any non-zero reads as 1 | — |
+
+In the MSI wizard, open **Settings & Policy** and choose **Minimum RSA key size**
+or **Block P-256 in Hello**. Changing a value sets a user default. Select **Lock**
+to enforce it for everyone. Unchanged, unlocked defaults leave the registry untouched.
+
+For a silent installation, this command enforces a 3072-bit minimum and blocks
+both P-256 and unclassified Hello credentials for every user.
+
+```bat
+msiexec /i vordr-1.1.2.msi /qn VORDR_TPMMINRSABITS=3072 VORDR_HELLOBLOCKP256=2
+```
+
+To seed editable preferences for the installing user, use
+`VORDR_USER_TPMMINRSABITS=3072` and `VORDR_USER_HELLOBLOCKP256=2` instead.
 
 Both key settings follow `HKLM` over `HKCU`. Vordr reads them again on each
 vault open. To require RSA-3072 or better and exclude P-256, set the two

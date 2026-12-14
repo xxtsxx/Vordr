@@ -576,6 +576,22 @@ public static bool IsTopmost(IntPtr hwnd) {
         $swPt = [IntPtr]([int64](((($swCo.Y + 12) -band 0xFFFF) -shl 16) -bor (($swCo.X + 12) -band 0xFFFF)))
         $rsaBtn = Get-VordrControl -Window $setwV -Id 310
         $curveBtn = Get-VordrControl -Window $setwV -Id 311
+        # Key settings, hotkey, theme and backdrop share one label/button grid.
+        $buttons = @(310,311,276,240,289 | ForEach-Object { Get-VordrRect (Get-VordrControl -Window $setwV -Id $_) })
+        $labels = @(313,314,275,241,290 | ForEach-Object { Get-VordrRect (Get-VordrControl -Window $setwV -Id $_) })
+        $aligned = $true
+        for ($i = 0; $i -lt $buttons.Count; $i++) {
+            $btn = $buttons[$i]; $label = $labels[$i]
+            if ($btn.L -ne $buttons[2].L -or $btn.R -ne $buttons[2].R -or
+                $label.L -ne $labels[2].L -or $label.R -gt $btn.L -or
+                $label.T -lt $btn.T -or $label.B -gt $btn.B -or
+                ($i -gt 0 -and $btn.T -le $buttons[$i-1].B)) { $aligned = $false }
+        }
+        Check $aligned 'Key policy labels and buttons align with Summon hotkey, Color scheme and Backdrop'
+        $importRect = Get-VordrRect (Get-VordrControl -Window $setwV -Id 246)
+        $exportRect = Get-VordrRect (Get-VordrControl -Window $setwV -Id 245)
+        Check ($importRect.T -gt $buttons[4].B -and $importRect.R -lt $exportRect.L -and
+            $exportRect.B -le ($swCo.Y + (Get-VordrRect $setwV -Client).B)) 'Import and Export fit below the aligned settings'
         Check ((Get-VordrText $rsaBtn) -eq '2048 bits' -and (Get-VordrText $curveBtn) -eq 'New credentials') 'TPM policy defaults are visible'
         Send-VordrCommand -Window $v -Id 310 -Sync
         Send-VordrCommand -Window $v -Id 311 -Sync

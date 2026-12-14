@@ -120,7 +120,7 @@ footer { border-top: 1px solid var(--line); padding-top: 24px; margin-top: 48px;
       8-stage E2E suites (<code>tests\arm64\test_*.py</code>).</p></li>
     <li><span class="step">06 / UNIVERSAL MSI</span><h3>Package &amp; cost x64 + ARM64</h3>
       <p>Build <code>vordr-arm64.exe</code> and the universal MSI around both release
-      binaries (<code>Assert-ReleasePe</code>), verifying 16 policy rows, live numeric
+      binaries (<code>Assert-ReleasePe</code>), verifying 18 machine policies and 16 user defaults, live numeric
       <code>LaunchConditions</code>, 5-column <code>MsiLockPermissionsEx</code> SQL,
       downgrade prevention (<code>NEWERVERSIONDETECTED</code>), and dual-arch costing.</p></li>
   </ol>

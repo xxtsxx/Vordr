@@ -113,14 +113,24 @@ function CommonChecks($r, [int]$expectRoot = 2) {
 }
 
 Write-Host ("policy values   : {0} HKLM enforced + {1} HKCU user-default" -f $polRows.Count, $defRows.Count)
-if ($polRows.Count -ne 16) { Bad "expected 16 HKLM policy Registry rows, found $($polRows.Count)" }
-if ($defRows.Count -ne 14) { Bad "expected 14 HKCU user-default Registry rows, found $($defRows.Count)" }
+if ($polRows.Count -ne 18) { Bad "expected 18 HKLM policy Registry rows, found $($polRows.Count)" }
+if ($defRows.Count -ne 16) { Bad "expected 16 HKCU user-default Registry rows, found $($defRows.Count)" }
 $polNames = @($polRows | ForEach-Object { $_[3] })
 $defNames = @($defRows | ForEach-Object { $_[3] })
 foreach ($reqPol in @("AllowUncVault", "AllowScreenCapture")) {
     if ($polNames -notcontains $reqPol) { Bad "policy row '$reqPol' is missing from Registry table" }
     if ($defNames -contains $reqPol)    { Bad "HKLM-only security policy '$reqPol' must NOT have an HKCU Def* row" }
 }
+$keyPolicies = @(
+    @{ Name="TpmMinRsaBits"; Values=@("2048","3072","4096"); Default="2048"; Invalid=@("1024","2049","03072","3072.0") },
+    @{ Name="HelloBlockP256"; Values=@("0","1","2"); Default="1"; Invalid=@("-1","3","01","X01") }
+)
+foreach ($key in $keyPolicies) {
+    $suffix = $key.Name.ToUpperInvariant()
+    if (-not ($polRows | Where-Object { $_[3] -eq $key.Name -and $_[4] -eq "#[VORDR_$suffix]" })) { Bad "Missing machine policy for $suffix" }
+    if (-not ($defRows | Where-Object { $_[3] -eq $key.Name -and $_[4] -eq "#[VORDR_USER_$suffix]" })) { Bad "Missing user default for $suffix" }
+}
+
 foreach ($r in $polRows) {
     Write-Host ("  HKLM\{0}\{1} = {2}   [{3}]" -f $r[2], $r[3], $r[4], $r[5])
     $c = CommonChecks $r 2
@@ -219,30 +229,36 @@ Write-Host ""
 Write-Host "costing each property individually:"
 foreach ($r in $polRows) {
     $prop = $byName[$r[5]][3]
-    $one  = Cost @{ $prop = "1" }
-    if ($one[$r[5]] -ne $LOCAL) { Bad "$prop=1 does not install $($r[5]) - the property would be accepted and do nothing" }
+    $sample = if ($r[3] -eq "TpmMinRsaBits") { "3072" } else { "1" }
+    $one  = Cost @{ $prop = $sample }
+    if ($one[$r[5]] -ne $LOCAL) { Bad "$prop=$sample does not install $($r[5]) - the property would be accepted and do nothing" }
     foreach ($o in $polRows) {
-        if ($o[5] -ne $r[5] -and $one[$o[5]] -eq $LOCAL) { Bad "$prop=1 also writes $($o[3]) - properties are not independent" }
+        if ($o[5] -ne $r[5] -and $one[$o[5]] -eq $LOCAL) { Bad "$prop=$sample also writes $($o[3]) - properties are not independent" }
     }
     foreach ($d in $defRows) {
-        if ($one[$d[5]] -eq $LOCAL) { Bad "$prop=1 also writes HKCU $($d[5])" }
+        if ($one[$d[5]] -eq $LOCAL) { Bad "$prop=$sample also writes HKCU $($d[5])" }
     }
 }
 foreach ($r in $defRows) {
     $uprop = ($byName[$r[5]][3] -split '\s+')[0]
-    $one   = Cost @{ $uprop = "1" }
-    if ($one[$r[5]] -ne $LOCAL) { Bad "$uprop=1 does not install HKCU $($r[5])" }
+    $sample = if ($r[3] -eq "TpmMinRsaBits") { "3072" } else { "1" }
+    $one   = Cost @{ $uprop = $sample }
+    if ($one[$r[5]] -ne $LOCAL) { Bad "$uprop=$sample does not install HKCU $($r[5])" }
     foreach ($o in $defRows) {
-        if ($o[5] -ne $r[5] -and $one[$o[5]] -eq $LOCAL) { Bad "$uprop=1 also writes HKCU $($o[3])" }
+        if ($o[5] -ne $r[5] -and $one[$o[5]] -eq $LOCAL) { Bad "$uprop=$sample also writes HKCU $($o[3])" }
     }
     foreach ($p in $polRows) {
-        if ($one[$p[5]] -eq $LOCAL) { Bad "$uprop=1 also writes HKLM $($p[5])" }
+        if ($one[$p[5]] -eq $LOCAL) { Bad "$uprop=$sample also writes HKLM $($p[5])" }
     }
 }
 # Precedence check: when both VORDR_PWMINLEN and VORDR_USER_PWMINLEN are set, HKLM wins and HKCU skips
 $both = Cost @{ "VORDR_PWMINLEN" = "16"; "VORDR_USER_PWMINLEN" = "24" }
 if ($both["PolPwMinLen"] -ne $LOCAL -or $both["DefPwMinLen"] -eq $LOCAL) {
     Bad "when both VORDR_PWMINLEN and VORDR_USER_PWMINLEN are set, only PolPwMinLen must install"
+}
+$bothKeys = Cost @{ VORDR_TPMMINRSABITS="4096"; VORDR_USER_TPMMINRSABITS="3072"; VORDR_HELLOBLOCKP256="0"; VORDR_USER_HELLOBLOCKP256="2" }
+foreach ($suffix in @("TpmMinRsa","HelloBlockP256")) {
+    if ($bothKeys["Pol$suffix"] -ne $LOCAL -or $bothKeys["Def$suffix"] -eq $LOCAL) { Bad "Machine policy must override the user default for $suffix" }
 }
 # Autostart check: VORDR_AUTOSTART=1 enables, VORDR_AUTOSTART=0 skips
 $asOn  = Cost @{ "VORDR_AUTOSTART" = "1" }
@@ -449,8 +465,8 @@ $lcConds = @($lcRows | ForEach-Object { $_[0] })
 if ($lcConds -notcontains "NOT NEWERVERSIONDETECTED") {
     Bad "LaunchCondition lacks 'NOT NEWERVERSIONDETECTED' - NEWERVERSIONDETECTED is detected and then ignored"
 }
-if ($lcRows.Count -lt 17) {
-    Bad "LaunchCondition has $($lcRows.Count) row(s); expected NOT NEWERVERSIONDETECTED + 16 numeric-property guards"
+if ($lcRows.Count -lt (1 + $polRows.Count + $defRows.Count)) {
+    Bad "LaunchCondition has $($lcRows.Count) row(s); expected NOT NEWERVERSIONDETECTED + guards for all machine and user policy properties"
 }
 if (($seqMap.ContainsKey("FindRelatedProducts")) -and ($seqMap.ContainsKey("LaunchConditions"))) {
     if ($seqMap["FindRelatedProducts"] -ge $seqMap["LaunchConditions"]) {
@@ -592,6 +608,12 @@ $validCases = @(
     @{ "VORDR_AUTOSTART" = "0" },
     @{ "VORDR_AUTOSTART" = "1" }
 )
+foreach ($key in $keyPolicies) {
+    foreach ($prefix in @("VORDR_","VORDR_USER_")) {
+        $prop = $prefix + $key.Name.ToUpperInvariant()
+        foreach ($value in $key.Values) { $validCases += @{ $prop = $value } }
+    }
+}
 foreach ($vc in $validCases) {
     $rc = Test-Launch $vc
     if ($rc -ne 1) {
@@ -621,6 +643,12 @@ $badCases = @(
     @{ "VORDR_USER_PWMINLEN" = "X01" },
     @{ "VORDR_AUTOSTART" = "2" }
 )
+foreach ($key in $keyPolicies) {
+    foreach ($prefix in @("VORDR_","VORDR_USER_")) {
+        $prop = $prefix + $key.Name.ToUpperInvariant()
+        foreach ($value in $key.Invalid) { $badCases += @{ $prop = $value } }
+    }
+}
 foreach ($bc in $badCases) {
     $rc = Test-Launch $bc
     if ($rc -eq 1) {
@@ -769,6 +797,23 @@ for ($pi = 0; $pi -lt $polRows.Count; $pi++) {
     }
     if (-not $ctrlsByDlg["PolicyDlg"].ContainsKey("PVal$pi")) { Bad "PolicyDlg missing value editor 'PVal$pi'" }
 }
+function Get-PolicyEditorProperty([string]$name) {
+    $item = $lbRows | Where-Object { $_[2] -eq $name } | Select-Object -First 1
+    if (-not $item) { Bad "PolicyDlg missing $name"; return }
+    $index = [int]$item[1] - 1
+    $editor = $ctrlsByDlg["PolicyDlg"]["PVal$index"]
+    if ($editor[8] -ne "UV_$index") { Bad "PolicyDlg value editor for $name has the wrong property" }
+    return $editor[8]
+}
+$comboRows = Rows "SELECT ``Property``,``Order``,``Value`` FROM ``ComboBox``" 3
+foreach ($key in $keyPolicies) {
+    $uv = Get-PolicyEditorProperty $key.Name
+    if (-not $uv) { continue }
+    $choices = $comboRows | Where-Object { $_[0] -eq $uv } | Sort-Object { [int]$_[1] } | ForEach-Object { $_[2] }
+    if (($choices -join ',') -ne ($key.Values -join ',') -or $propMap[$uv] -ne $key.Default) {
+        Bad "PolicyDlg has unexpected choices or default for $($key.Name)"
+    }
+}
 $polGroups = @($ctrlRows | Where-Object { $_[0] -eq "PolicyDlg" -and $_[2] -eq "RadioButtonGroup" })
 $rbRows = Rows "SELECT ``Property``,``Order``,``Value`` FROM ``RadioButton``" 3
 $rbByProp = @{}
@@ -800,12 +845,14 @@ if (-not $enCond -or -not $diCond) {
         $ev # 1 = True, 0 = False
     }
     if ((Eval-UiCond @{} $enCond[1]) -ne 1)                 { Bad "PolicyDlg.Next Enable condition false by default" }
-    if ((Eval-UiCond @{ "UV_0"="24" } $enCond[1]) -ne 1)    { Bad "PolicyDlg.Next rejected valid unlocked PwMinLen=24" }
-    if ((Eval-UiCond @{ "UV_0"="0" }  $diCond[1]) -ne 1)    { Bad "PolicyDlg.Next accepted invalid PwMinLen=0" }
-    if ((Eval-UiCond @{ "UV_0"="999" } $diCond[1]) -ne 1)   { Bad "PolicyDlg.Next accepted invalid PwMinLen=999" }
-    if ((Eval-UiCond @{ "UV_0"="" }   $diCond[1]) -ne 1)    { Bad "PolicyDlg.Next accepted empty PwMinLen" }
-    if ((Eval-UiCond @{ "UV_5"="0" }  $enCond[1]) -ne 1)    { Bad "PolicyDlg.Next rejected valid ClipSeconds=0" }
-    if ((Eval-UiCond @{ "UV_5"="3601" } $diCond[1]) -ne 1)  { Bad "PolicyDlg.Next accepted invalid ClipSeconds=3601" }
+    $pwField = Get-PolicyEditorProperty "PwMinLen"
+    $clipField = Get-PolicyEditorProperty "ClipSeconds"
+    if ((Eval-UiCond @{ $pwField="24" } $enCond[1]) -ne 1)    { Bad "PolicyDlg.Next rejected valid unlocked PwMinLen=24" }
+    if ((Eval-UiCond @{ $pwField="0" }  $diCond[1]) -ne 1)    { Bad "PolicyDlg.Next accepted invalid PwMinLen=0" }
+    if ((Eval-UiCond @{ $pwField="999" } $diCond[1]) -ne 1)   { Bad "PolicyDlg.Next accepted invalid PwMinLen=999" }
+    if ((Eval-UiCond @{ $pwField="" }   $diCond[1]) -ne 1)    { Bad "PolicyDlg.Next accepted empty PwMinLen" }
+    if ((Eval-UiCond @{ $clipField="0" }  $enCond[1]) -ne 1)    { Bad "PolicyDlg.Next rejected valid ClipSeconds=0" }
+    if ((Eval-UiCond @{ $clipField="3601" } $diCond[1]) -ne 1)  { Bad "PolicyDlg.Next accepted invalid ClipSeconds=3601" }
 }
 $polNextHklm = @($ceRows | Where-Object { $_[0] -eq "PolicyDlg" -and $_[1] -eq "Next" -and $_[2] -match '^\[(VORDR_(?!USER_)[A-Z0-9_]+)\]$' -and $_[3] -match '^\[UV_\d+\]$' })
 $polNextHkcu = @($ceRows | Where-Object { $_[0] -eq "PolicyDlg" -and $_[1] -eq "Next" -and $_[2] -match '^\[(VORDR_USER_[A-Z0-9_]+)\]$' -and $_[3] -match '^\[UV_\d+\]$' })
