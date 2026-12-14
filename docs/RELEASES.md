@@ -31,6 +31,15 @@ policy is in [SECURITY.md](../SECURITY.md); an old hash does not imply support.
 | v0.2.3 | `378c28e` | `197e5ef014c8be0093ed7a0e7960358cdeb2b118c4dbb5680a949dcf55c2d343` | — |
 | v1.0.0 | `d8aaf5f` | `8241198fb48d592302ffb20f8b9df3766bc4d396913e18e641003986c2456526` | `ccf95b48cc5f4a324af5805c83f0868dc080f78e440ff4f001d48e2df26f7e6b` |
 | v1.1.1 | `935c7e1` | `d87e0eada337960f673c743cf15bd8ab47a7bb44af58cc185f7030ad3855d08a` | `19cb59442b8597ab443269e3ab78c31f459d74ae4742f2fb732d0c36b188b3e3` |
+| [v1.1.2](https://github.com/xxtsxx/Vordr/releases/tag/v1.1.2) | `0e4e4a0` | `7e2228cd2c7e5afbf65c1e980b60744b2389b68eb24afe1c56421dfc79a6afb2` | `212dc580426c21431a8052390a41076fd71c6ed711b15d29e4376ab6cd087983` |
+
+### v1.1.2 build metadata
+
+- Commit [`0e4e4a0`](https://github.com/xxtsxx/Vordr/commit/0e4e4a03c1b4258cb3c7298a32f2a6c7de02bcbe) was built with MSVC `ml64` and `link` `14.51.36248.0`, Windows SDK `10.0.26100.0` and LLVM `clang` `23.1.4`. Two clean builds per architecture with `tools\verify_repro.ps1` matched the published executables.
+- The [universal MSI](https://github.com/xxtsxx/Vordr/releases/download/v1.1.2/vordr-1.1.2.msi) is 704,512 bytes with SHA-256 `836ad4475042730d65e9c961ded636d4a68be00f4a177fcb209ea643def81259`.
+- Its `ProductCode` is `{A937BF8A-BDC4-4B38-BD37-4AB19CFD9B63}` and its `UpgradeCode` is `{6A1D0C7E-9E2F-4F1B-9C2A-7E5B0D3A8F41}`.
+
+### Earlier builds
 
 `v1.1.1` (`935c7e1`) build metadata:
 - Toolchain: MSVC `ml64` / `link` `14.44.35230.0`, Windows SDK `10.0.28000.0`, LLVM `clang` `23.1.5` (`build.cmd release strict` and `build_arm64.cmd release`, verified byte-reproducible via `tools\verify_repro.ps1`).
