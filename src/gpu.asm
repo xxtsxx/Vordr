@@ -57,6 +57,7 @@ extern col_mix:proc
 
 externdef g_vaulthwnd:qword
 externdef g_settings_hwnd:qword
+externdef g_menu_open:dword
 externdef g_comp_hdc:qword
 externdef g_col_bg:dword
 externdef g_col_panel:dword
@@ -846,7 +847,15 @@ gpu_ensure_surface proc frame
     mov     eax, dword ptr [g_backdrop_pref]
     cmp     eax, BACKDROP_FLAT
     jae     ges_fail
-    mov     dword ptr [rbp-32], eax             ; mode (0..7)
+    ; Settings gives the Guardian its own slot below the navigation.
+    ; Keep the variant in the cache key, without changing the saved style.
+    cmp     eax, 4
+    jne     ges_mode
+    cmp     dword ptr [g_menu_open], 0
+    je      ges_mode
+    or      eax, 100h
+ges_mode:
+    mov     dword ptr [rbp-32], eax
 
     cmp     ecx, 16
     jge     @F

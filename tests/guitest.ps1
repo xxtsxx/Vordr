@@ -576,22 +576,50 @@ public static bool IsTopmost(IntPtr hwnd) {
         $swPt = [IntPtr]([int64](((($swCo.Y + 12) -band 0xFFFF) -shl 16) -bor (($swCo.X + 12) -band 0xFFFF)))
         $rsaBtn = Get-VordrControl -Window $setwV -Id 310
         $curveBtn = Get-VordrControl -Window $setwV -Id 311
-        # Key settings, hotkey, theme and backdrop share one label/button grid.
-        $buttons = @(310,311,276,240,289 | ForEach-Object { Get-VordrRect (Get-VordrControl -Window $setwV -Id $_) })
-        $labels = @(313,314,275,241,290 | ForEach-Object { Get-VordrRect (Get-VordrControl -Window $setwV -Id $_) })
-        $aligned = $true
-        for ($i = 0; $i -lt $buttons.Count; $i++) {
-            $btn = $buttons[$i]; $label = $labels[$i]
-            if ($btn.L -ne $buttons[2].L -or $btn.R -ne $buttons[2].R -or
-                $label.L -ne $labels[2].L -or $label.R -gt $btn.L -or
-                $label.T -lt $btn.T -or $label.B -gt $btn.B -or
-                ($i -gt 0 -and $btn.T -le $buttons[$i-1].B)) { $aligned = $false }
+        # Each sidebar button shows exactly one page. Keep a numeric edit
+        # pending while navigating, and exercise the real modal help buttons.
+        $pageControls = @(
+            @(330,224,288,310,311,312,340,341,342,350,353),
+            @(331,221,223,284,286,343,354,357),
+            @(332,255,262,264,253,251,358,362),
+            @(333,258,260,278,363,365),
+            @(334,276,240,289,366,368)
+        )
+        $col = (Get-VordrRect $rsaBtn).L
+        $importRect = Get-VordrRect (Get-VordrControl $setwV 246)
+        $exportRect = Get-VordrRect (Get-VordrControl $setwV 245)
+        $tries = Get-VordrControl $setwV 288
+        $oldTries = Get-VordrText $tries
+        Set-VordrText $tries '7'
+        foreach ($page in @(0,1,2,3,4)) {
+            Send-VordrCommand -Window $setwV -Id (320 + $page) -Sync
+            $wrong = @()
+            for ($i = 0; $i -lt $pageControls.Count; $i++) {
+                foreach ($id in $pageControls[$i]) {
+                    $child = Get-VordrControl $setwV $id
+                    if ([VordrGui.Native]::IsWindowVisible($child) -ne ($i -eq $page)) { $wrong += $id }
+                    if ($i -eq $page -and (Get-VordrRect $child).B -gt $importRect.T) { $wrong += $id }
+                }
+            }
+            Check ($wrong.Count -eq 0) "Settings page $page shows only its own controls above the footer (unexpected IDs $wrong)"
+            foreach ($id in $pageControls[$page]) {
+                if ($id -notin @(340,341,342,343)) { continue }
+                Send-VordrCommand -Window $setwV -Id $id
+                $help = Wait-VordrOwned -Process $p -Owner $v
+                if ($help -eq [IntPtr]::Zero) { throw "Settings help $id did not open" }
+                $body = Get-VordrText (Get-VordrControl $help $IDC_M_TEXT)
+                $expected = @('incorrect PIN','4096','P-256','123321')[$id - 340]
+                Check ($body.Contains($expected)) "Settings help $id explains $expected"
+                Send-VordrCommand -Window $help -Id $IDC_M_OK
+                if (-not (Wait-VordrGone -Hwnd $help)) { throw "Settings help $id did not close" }
+            }
         }
-        Check $aligned 'Key policy labels and buttons align with Summon hotkey, Color scheme and Backdrop'
-        $importRect = Get-VordrRect (Get-VordrControl -Window $setwV -Id 246)
-        $exportRect = Get-VordrRect (Get-VordrControl -Window $setwV -Id 245)
-        Check ($importRect.T -gt $buttons[4].B -and $importRect.R -lt $exportRect.L -and
-            $exportRect.B -le ($swCo.Y + (Get-VordrRect $setwV -Client).B)) 'Import and Export fit below the aligned settings'
+        Send-VordrCommand -Window $setwV -Id 320 -Sync
+        Check ((Get-VordrText $tries) -eq '7') 'Page switches preserve uncommitted edits'
+        Set-VordrText $tries $oldTries
+        $offColumn = @(224,311,276,240,289 | Where-Object { (Get-VordrRect (Get-VordrControl $setwV $_)).L -ne $col })
+        Check ($offColumn.Count -eq 0) 'TPM and Appearance values share a column'
+        Check ($importRect.R -lt $exportRect.L -and $exportRect.B -le ($swCo.Y + (Get-VordrRect $setwV -Client).B)) 'Import and Export fit inside the settings footer'
         Check ((Get-VordrText $rsaBtn) -eq '2048 bits' -and (Get-VordrText $curveBtn) -eq 'New credentials') 'TPM policy defaults are visible'
         Send-VordrCommand -Window $v -Id 310 -Sync
         Send-VordrCommand -Window $v -Id 311 -Sync
@@ -599,7 +627,7 @@ public static bool IsTopmost(IntPtr hwnd) {
         $htSetBg = [int](Send-VordrMessage -Hwnd $setwV -Msg 0x0084 -L $swPt)           # WM_NCHITTEST on empty Settings bg
         Check ($htSetBg -eq 1) ("Settings background hit-tests as HTCLIENT so clicks land on settings_proc without bleeding through (got {0})" -f $htSetBg)
         $lblBad = 0
-        foreach ($lblId in @(218, 219, 266)) {                                          # IDC_V_MTITLE, IDC_V_MPOLL, IDC_V_MTOUTS
+        foreach ($lblId in @(218, 330, 350)) {                                          # title, heading, description
             $lh = Get-VordrControl -Window $setwV -Id $lblId
             if ($lh -ne [IntPtr]::Zero) {
                 $lo2 = Get-VordrClientOrigin $lh
@@ -698,7 +726,7 @@ public static bool IsTopmost(IntPtr hwnd) {
         Check ((& $G 'g_anim_on') -eq $won) ("with no override, animation follows Windows' Animation effects switch (Windows {0}, Vordr {1})" -f $won, (& $G 'g_anim_on'))
         $setw = [IntPtr](& $G 'g_settings_hwnd')
         $akey = Join-Path (Join-Path 'HKCU:\Software\VordrGuiTest' $name) 'SOFTWARE\Vordr'
-        # Settings > Backdrop: cycles through all 16 static GPU procedural styles + Flat (0..16)
+        # Settings > Appearance > Backdrop: cycles through all 16 static GPU procedural styles + Flat (0..16)
         $bbtn = if ($setw -ne [IntPtr]::Zero) { Get-VordrControl -Window $setw -Id 289 } else { [IntPtr]::Zero }
         $bkBackend = & $G 'g_gpu_backend'
         Check ($bbtn -ne [IntPtr]::Zero -and (Get-VordrText $bbtn) -eq 'Cut planes' -and ($bkBackend -eq 1 -or $bkBackend -eq 2)) ("Backdrop starts at 'Cut planes' with D3D11 backend={0}" -f $bkBackend)
@@ -714,7 +742,7 @@ public static bool IsTopmost(IntPtr hwnd) {
             $bkSaved = (Get-ItemProperty -Path $akey -Name ui_backdrop -ErrorAction SilentlyContinue).ui_backdrop
             Check ((& $G 'g_backdrop_pref') -eq $wantPref -and (Get-VordrText $bbtn) -eq $bkModes[$bi] -and $bkSaved -eq $wantPref) ("Backdrop -> '{0}' (ui_backdrop={1})" -f $bkModes[$bi], $bkSaved)
         }
-        # Settings > Color scheme: cycles through all 9 palettes (Light 0..2, Dark 3..8) + Follow Windows (9)
+        # Settings > Appearance > Color scheme: cycles through all 9 palettes (Light 0..2, Dark 3..8) + Follow Windows (9)
         $tbtn = if ($setw -ne [IntPtr]::Zero) { Get-VordrControl -Window $setw -Id 240 } else { [IntPtr]::Zero }
         Check ($tbtn -ne [IntPtr]::Zero -and (Get-VordrText $tbtn) -eq 'Gruvbox') 'Color scheme button exists (default Gruvbox)'
         $thModes = @('Catppuccin', 'OLED Black', 'Follow Windows', 'Light', 'Sepia', 'Solarized', 'Nord', 'Midnight', 'Sapphire', 'Gruvbox')

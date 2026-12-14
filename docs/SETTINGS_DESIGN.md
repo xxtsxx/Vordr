@@ -2,10 +2,6 @@
 
 [Documentation](README.md) · [Policy reference](DEPLOYMENT.md)
 
-Status: implemented. The child dialog and table-driven settings landed in July
-2026. This page describes the resulting design and the reasons for it, rather
-than the superseded proposal.
-
 ## One screen, one owner
 
 Settings is a `DLG_SETTINGS` child dialog inside the vault window, addressed
@@ -31,6 +27,20 @@ Passing that null handle to `InvalidateRect` can repaint unrelated windows.
 The earlier overlay used duplicated state (`g_menu_open` and `g_overlay`),
 control-ID arrays, and painter-specific visibility rules. The child-dialog
 refactor removed that duplication. `g_menu_open` still tracks settings state.
+
+## Sidebar navigation
+
+Settings opens on **TPM & Hello**. The five sidebar buttons select pages inside
+the same child dialog. The footer, divider and sidebar stay visible. Each
+`IDC_V_PAGE_*` heading in `vordr.rc` starts a group of controls that shares its
+content area with the other pages. `tools/rccheck.py` checks the geometry of
+each group against itself and the shared controls.
+
+`gui_settings_page` uses the five zero-terminated lists in `settings_pages`
+to show just the selected group. Switching pages preserves the existing controls
+and unsaved edits. The ordinary paint path and animated compositor share
+`gui_settings_draw` for descriptions, dividers and the shortcut warning.
+The Guardian shader uses a separate cache key while Settings is open.
 
 ## Table-driven settings
 
@@ -68,7 +78,8 @@ A convincing placeholder can hide a failed write to the wrong dialog.
 
 ## Adding or changing a setting
 
-1. Add the resource control to `DLG_SETTINGS`, with a unique ID.
+1. Add the resource control under its page heading in `DLG_SETTINGS` with a unique ID.
+   Include it in the corresponding list in `settings_pages` and test its visibility.
 2. Add the matching assembly constant and, where applicable, a `g_setrows` row.
 3. Define the default, clamp, registry type, and HKLM lock behavior.
 4. Keep actions such as TPM enrollment outside generic persistence loops.

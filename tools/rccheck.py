@@ -52,16 +52,6 @@ ALLOW = {
     ("DLG_VAULT", "IDC_V_HDREDIT", "IDC_V_TITLE"),     # docked at runtime
     ("DLG_VAULT", "IDC_V_FAV",     "IDC_V_TITLE"),     # docked at runtime
     ("DLG_VAULT", "IDC_V_OVFL",    "IDC_V_TITLE"),     # docked at runtime
-    # A settings label box is wider than its text so the info dot can sit just
-    # after the words; the dot is inside the label's rect but never under glyphs.
-    ("DLG_SETTINGS", "IDC_V_MTPML",    "IDC_V_MTPMINFO"),
-    ("DLG_SETTINGS", "IDC_V_MSECDL",   "IDC_V_MSECINFO"),
-    ("DLG_SETTINGS", "IDC_V_MNOPREVL", "IDC_V_MNOPREVINFO"),
-    # Label box overhangs its edit by 4 units.  Cosmetic slack, not a collision:
-    # the text is right-trimmed well before the edit begins.
-    ("DLG_SETTINGS", "IDC_V_MCLIPL", "IDC_V_MCLIP"),
-    ("DLG_SETTINGS", "IDC_V_MIDLEL", "IDC_V_MIDLE"),
-    ("DLG_SETTINGS", "IDC_V_MPWDL",  "IDC_V_MPWD"),
 }
 
 # Statement forms.  Where the rect starts differs per keyword, so the keyword
@@ -175,6 +165,15 @@ def main():
     bad = 0
     n_dlg = n_ctl = 0
     for dlg, dcx, dcy, controls in parse(args.rc):
+        # Settings pages share a content rectangle. Everything before the
+        # first page heading (navigation, title, footer) stays on every page.
+        pages = {}
+        if dlg == "DLG_SETTINGS":
+            page = None
+            for c in controls:
+                if c[0].startswith("IDC_V_PAGE_"):
+                    page = c[0]
+                pages[c[0]] = page
         n_dlg += 1
         n_ctl += len(controls)
         seen_rect = {}
@@ -187,7 +186,7 @@ def main():
                 bad += 1
                 print(f"[ESCAPES] {rcname}:{ln} {dlg}/{cid} at ({x},{y}) {w}x{h} is outside "
                       f"the {dcx}x{dcy} dialog - the part past the edge is not drawn")
-            key = (x, y, w, h)
+            key = (pages.get(cid), x, y, w, h)
             if key in seen_rect and kw != "GROUPBOX":
                 bad += 1
                 print(f"[DUPLICATE] {rcname}:{ln} {dlg}/{cid} sits exactly on "
@@ -196,6 +195,8 @@ def main():
 
         for i, a in enumerate(controls):
             for b in controls[i + 1:]:
+                if pages.get(a[0]) and pages.get(b[0]) and pages[a[0]] != pages[b[0]]:
+                    continue
                 if not overlap(a, b):
                     continue
                 container = (a[1] == "GROUPBOX" or b[1] == "GROUPBOX"

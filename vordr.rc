@@ -48,7 +48,6 @@
 #define IDC_V_DONE   271
 #define IDC_V_GENERATE 273
 #define IDC_V_MTITLE 218
-#define IDC_V_MPOLL  219
 #define IDC_V_MLENL  220
 #define IDC_V_MLEN   221
 #define IDC_V_MCLSL  222
@@ -76,7 +75,6 @@
 #define IDC_V_MNOPREVL 263
 #define IDC_V_MNOPREV  264
 #define IDC_V_MNOPREVINFO 265
-#define IDC_V_MTOUTS   266
 #define IDC_V_MTHEME 240
 #define IDC_V_MTHEMEL 241
 #define IDC_V_MPINLENL 283
@@ -92,6 +90,41 @@
 #define IDC_V_MKEYSTATE 312
 #define IDC_V_MRSAL    313
 #define IDC_V_MCURVEL  314
+#define IDC_V_NAV_TPM 320
+#define IDC_V_NAV_PIN 321
+#define IDC_V_NAV_PRIVACY 322
+#define IDC_V_NAV_TIME 323
+#define IDC_V_NAV_LOOK 324
+#define IDC_V_PAGE_TPM 330
+#define IDC_V_PAGE_PIN 331
+#define IDC_V_PAGE_PRIVACY 332
+#define IDC_V_PAGE_TIME 333
+#define IDC_V_PAGE_LOOK 334
+#define IDC_V_MTRIESINFO 340
+#define IDC_V_MRSAINFO 341
+#define IDC_V_MCURVEINFO 342
+#define IDC_V_MTRIVINFO 343
+#define IDC_V_MTPMDESC 350
+#define IDC_V_MTPMTRIESDESC 351
+#define IDC_V_MRSADESC 352
+#define IDC_V_MCURVEDESC 353
+#define IDC_V_MLENDESC 354
+#define IDC_V_MCLSDESC 355
+#define IDC_V_MPINLENDESC 356
+#define IDC_V_MPINTRIVDESC 357
+#define IDC_V_MSECDDESC 358
+#define IDC_V_MWLKDESC 359
+#define IDC_V_MNOPREVDESC 360
+#define IDC_V_MNOPHONDESC 361
+#define IDC_V_MNOHISTDESC 362
+#define IDC_V_MCLIPDESC 363
+#define IDC_V_MIDLEDESC 364
+#define IDC_V_MPWDDESC 365
+#define IDC_V_MHOTKDESC 366
+#define IDC_V_MTHEMEDESC 367
+#define IDC_V_MBKDDESC 368
+#define IDC_V_MDIVIDER 370
+#define IDC_V_MFOOTRULE 371
 #define IDC_V_TOAST    296
 #define IDC_V_MHOTKL 275
 #define IDC_V_MHOTK  276
@@ -224,65 +257,91 @@ DLG_SETTINGS DIALOGEX 0, 0, 484, 350
 STYLE DS_CONTROL | WS_CHILD
 FONT 9, "Segoe UI"
 {
+    LTEXT "Settings", IDC_V_MTITLE, 19, 5, 200, 16
+    PUSHBUTTON "TPM && Hello", IDC_V_NAV_TPM, 14, 32, 100, 21, BS_OWNERDRAW
+    PUSHBUTTON "Password && PIN", IDC_V_NAV_PIN, 14, 55, 100, 21, BS_OWNERDRAW
+    PUSHBUTTON "Privacy && locking", IDC_V_NAV_PRIVACY, 14, 78, 100, 21, BS_OWNERDRAW
+    PUSHBUTTON "Timeouts", IDC_V_NAV_TIME, 14, 101, 100, 21, BS_OWNERDRAW
+    PUSHBUTTON "Appearance", IDC_V_NAV_LOOK, 14, 124, 100, 21, BS_OWNERDRAW
+    LTEXT "", IDC_V_MDIVIDER, 121, 32, 1, 259
+    LTEXT "", IDC_V_MFOOTRULE, 19, 301, 445, 1
+    PUSHBUTTON "Import secrets...", IDC_V_MIMPORT, 30, 311, 89, 16, BS_OWNERDRAW
+    PUSHBUTTON "Export secrets...", IDC_V_MEXPORT, 125, 311, 89, 16, BS_OWNERDRAW
 
-    LTEXT "Settings", IDC_V_MTITLE, 30, 8, 200, 14
+    LTEXT "TPM && Windows Hello", IDC_V_PAGE_TPM, 138, 32, 322, 14
+    LTEXT "TPM Unlock", IDC_V_MTPML, 138, 55, 52, 11
+    PUSHBUTTON "i", IDC_V_MTPMINFO, 192, 55, 11, 11, BS_OWNERDRAW
+    PUSHBUTTON "", IDC_V_MTPM, 362, 53, 99, 14, BS_OWNERDRAW
+    LTEXT "Use the TPM alone or add a PIN or Windows Hello. Select Off to remove the shortcut from this device.", IDC_V_MTPMDESC, 138, 68, 323, 26
+    LTEXT "TPM PIN max attempts", IDC_V_MTPMTRIESL, 138, 101, 97, 11
+    PUSHBUTTON "i", IDC_V_MTRIESINFO, 237, 101, 11, 11, BS_OWNERDRAW
+    EDITTEXT IDC_V_MTPMTRIES, 364, 101, 37, 11, ES_NUMBER | ES_AUTOHSCROLL | NOT WS_BORDER, 0
+    LTEXT "After this many wrong PINs, Vordr removes the shortcut from this device. You can still use your master password.", IDC_V_MTPMTRIESDESC, 138, 114, 323, 26
+    LTEXT "Minimum RSA key size", IDC_V_MRSAL, 138, 147, 94, 11
+    PUSHBUTTON "i", IDC_V_MRSAINFO, 234, 147, 11, 11, BS_OWNERDRAW
+    PUSHBUTTON "", IDC_V_MRSA, 362, 145, 99, 14, BS_OWNERDRAW
+    LTEXT "Vordr tries 4096 bits first. A lower minimum lets it try 3072 or 2048 if needed. Vault encryption stays the same.", IDC_V_MRSADESC, 138, 160, 323, 26
+    LTEXT "Block P-256 in Hello", IDC_V_MCURVEL, 138, 193, 85, 11
+    PUSHBUTTON "i", IDC_V_MCURVEINFO, 225, 193, 11, 11, BS_OWNERDRAW
+    PUSHBUTTON "", IDC_V_MCURVE, 362, 191, 99, 14, BS_OWNERDRAW
+    LTEXT "Block P-256 for new Hello credentials or for all of them. The latter also blocks older keys of unknown type.", IDC_V_MCURVEDESC, 138, 206, 323, 26
+    LTEXT "", IDC_V_MKEYSTATE, 138, 242, 323, 43
 
-    LTEXT "Password && PIN policy", IDC_V_MPOLL, 30, 26, 360, 10
-    LTEXT "Minimum password length:", IDC_V_MLENL, 44, 38, 120, 10
-    EDITTEXT IDC_V_MLEN, 170, 38, 36, 11, ES_NUMBER | ES_AUTOHSCROLL | NOT WS_BORDER , 0
-    LTEXT "Minimum character types (1-4):", IDC_V_MCLSL, 44, 51, 120, 10
-    EDITTEXT IDC_V_MCLS, 170, 51, 36, 11, ES_NUMBER | ES_AUTOHSCROLL | NOT WS_BORDER , 0
-    LTEXT "Minimum PIN length:", IDC_V_MPINLENL, 44, 64, 120, 10
-    EDITTEXT IDC_V_MPINLEN, 170, 64, 36, 11, ES_NUMBER | ES_AUTOHSCROLL | NOT WS_BORDER , 0
-    LTEXT "Reject trivial PINs", IDC_V_MPINTRIVL, 44, 77, 120, 10
-    PUSHBUTTON "", IDC_V_MPINTRIV, 170, 78, 20, 8, BS_OWNERDRAW | NOT WS_TABSTOP
+    LTEXT "Password && PIN policy", IDC_V_PAGE_PIN, 138, 32, 322, 14
+    LTEXT "Minimum password length", IDC_V_MLENL, 138, 55, 180, 11
+    EDITTEXT IDC_V_MLEN, 364, 55, 37, 11, ES_NUMBER | ES_AUTOHSCROLL | NOT WS_BORDER, 0
+    LTEXT "Set the minimum number of characters for a new master password.", IDC_V_MLENDESC, 138, 68, 323, 26
+    LTEXT "Minimum character types (1-4)", IDC_V_MCLSL, 138, 101, 180, 11
+    EDITTEXT IDC_V_MCLS, 364, 101, 37, 11, ES_NUMBER | ES_AUTOHSCROLL | NOT WS_BORDER, 0
+    LTEXT "Choose how many of these groups to require. Lowercase letters, uppercase letters, numbers and symbols each count as one group.", IDC_V_MCLSDESC, 138, 114, 323, 26
+    LTEXT "Minimum PIN length", IDC_V_MPINLENL, 138, 147, 180, 11
+    EDITTEXT IDC_V_MPINLEN, 364, 147, 37, 11, ES_NUMBER | ES_AUTOHSCROLL | NOT WS_BORDER, 0
+    LTEXT "Require at least this many characters in entry PINs and when setting up TPM + PIN.", IDC_V_MPINLENDESC, 138, 160, 323, 26
+    LTEXT "Reject trivial PINs", IDC_V_MPINTRIVL, 138, 193, 76, 11
+    PUSHBUTTON "i", IDC_V_MTRIVINFO, 216, 193, 11, 11, BS_OWNERDRAW
+    PUSHBUTTON "", IDC_V_MPINTRIV, 362, 194, 20, 9, BS_OWNERDRAW
+    LTEXT "Block repeated digits, sequences, repeating groups and palindromes such as 000000, 123456, 121212 and 123321.", IDC_V_MPINTRIVDESC, 138, 206, 323, 26
 
-    LTEXT "TPM Unlock", IDC_V_MTPML, 30, 93, 56, 10
-    PUSHBUTTON "i", IDC_V_MTPMINFO, 70, 93, 8, 8, BS_OWNERDRAW | NOT WS_TABSTOP
-    PUSHBUTTON "", IDC_V_MTPM, 130, 91, 96, 14, BS_OWNERDRAW
-    LTEXT "TPM PIN max attempts:", IDC_V_MTPMTRIESL, 44, 108, 120, 10
-    EDITTEXT IDC_V_MTPMTRIES, 170, 108, 36, 11, ES_NUMBER | ES_AUTOHSCROLL | NOT WS_BORDER , 0
-    LTEXT "Secure Unlock", IDC_V_MSECDL, 30, 122, 130, 10
-    PUSHBUTTON "i", IDC_V_MSECINFO, 76, 122, 8, 8, BS_OWNERDRAW | NOT WS_TABSTOP
-    PUSHBUTTON "", IDC_V_MSECD, 170, 122, 20, 8, BS_OWNERDRAW | NOT WS_TABSTOP
-    LTEXT "Lock Vordr when Windows locks", IDC_V_MWLKL, 30, 134, 130, 10
-    PUSHBUTTON "", IDC_V_MWLK, 170, 134, 20, 8, BS_OWNERDRAW | NOT WS_TABSTOP
-    LTEXT "Disable attachment preview", IDC_V_MNOPREVL, 30, 146, 112, 10
-    PUSHBUTTON "i", IDC_V_MNOPREVINFO, 116, 146, 8, 8, BS_OWNERDRAW | NOT WS_TABSTOP
-    PUSHBUTTON "", IDC_V_MNOPREV, 170, 146, 20, 8, BS_OWNERDRAW | NOT WS_TABSTOP
-    LTEXT "Disable phonetic reader", IDC_V_MNOPHONL, 30, 158, 130, 10
-    PUSHBUTTON "", IDC_V_MNOPHON, 170, 158, 20, 8, BS_OWNERDRAW | NOT WS_TABSTOP
-    LTEXT "Do not save history", IDC_V_MNOHISTL, 30, 170, 130, 10
-    PUSHBUTTON "", IDC_V_MNOHIST, 170, 170, 20, 8, BS_OWNERDRAW | NOT WS_TABSTOP
+    LTEXT "Privacy && locking", IDC_V_PAGE_PRIVACY, 138, 32, 322, 14
+    LTEXT "Secure Unlock", IDC_V_MSECDL, 138, 55, 63, 11
+    PUSHBUTTON "i", IDC_V_MSECINFO, 203, 55, 11, 11, BS_OWNERDRAW
+    PUSHBUTTON "", IDC_V_MSECD, 362, 56, 20, 9, BS_OWNERDRAW
+    LTEXT "Ask for the master password on a separate Windows desktop.", IDC_V_MSECDDESC, 138, 68, 323, 26
+    LTEXT "Lock when Windows locks", IDC_V_MWLKL, 138, 101, 180, 11
+    PUSHBUTTON "", IDC_V_MWLK, 362, 102, 20, 9, BS_OWNERDRAW
+    LTEXT "Lock the vault whenever you lock your Windows session.", IDC_V_MWLKDESC, 138, 114, 323, 26
+    LTEXT "Disable attachment preview", IDC_V_MNOPREVL, 138, 147, 114, 11
+    PUSHBUTTON "i", IDC_V_MNOPREVINFO, 254, 147, 11, 11, BS_OWNERDRAW
+    PUSHBUTTON "", IDC_V_MNOPREV, 362, 148, 20, 9, BS_OWNERDRAW
+    LTEXT "Require a download to view attachments. This avoids temporary copies created for previews.", IDC_V_MNOPREVDESC, 138, 160, 323, 26
+    LTEXT "Disable phonetic reader", IDC_V_MNOPHONL, 138, 193, 180, 11
+    PUSHBUTTON "", IDC_V_MNOPHON, 362, 194, 20, 9, BS_OWNERDRAW
+    LTEXT "Hide the phonetic readout for secrets.", IDC_V_MNOPHONDESC, 138, 206, 323, 26
+    LTEXT "Do not save history", IDC_V_MNOHISTL, 138, 239, 180, 11
+    PUSHBUTTON "", IDC_V_MNOHIST, 362, 240, 20, 9, BS_OWNERDRAW
+    LTEXT "Stop saving previous field values. Existing history stays in the vault until you remove it.", IDC_V_MNOHISTDESC, 138, 252, 323, 26
 
+    LTEXT "Timeouts && reminders", IDC_V_PAGE_TIME, 138, 32, 322, 14
+    LTEXT "Clear clipboard after (seconds)", IDC_V_MCLIPL, 138, 55, 180, 11
+    EDITTEXT IDC_V_MCLIP, 364, 55, 37, 11, ES_NUMBER | ES_AUTOHSCROLL | NOT WS_BORDER, 0
+    LTEXT "Clear copied secrets after this interval. Set to 0 to turn off automatic clearing.", IDC_V_MCLIPDESC, 138, 68, 323, 26
+    LTEXT "Auto-lock when idle (minutes)", IDC_V_MIDLEL, 138, 101, 180, 11
+    EDITTEXT IDC_V_MIDLE, 364, 101, 37, 11, ES_NUMBER | ES_AUTOHSCROLL | NOT WS_BORDER, 0
+    LTEXT "Lock your vault after this much inactivity. Set to 0 to turn off idle locking.", IDC_V_MIDLEDESC, 138, 114, 323, 26
+    LTEXT "Master password reminder (days)", IDC_V_MPWDL, 138, 147, 180, 11
+    EDITTEXT IDC_V_MPWD, 364, 147, 37, 11, ES_NUMBER | ES_AUTOHSCROLL | NOT WS_BORDER, 0
+    LTEXT "When using TPM Unlock, periodically ask for the master password. You can postpone the reminder or set this to 0 to turn it off.", IDC_V_MPWDDESC, 138, 160, 323, 26
 
-    LTEXT "Timeouts", IDC_V_MTOUTS, 30, 184, 130, 10
-    LTEXT "Clipboard clear (seconds, 0=off):", IDC_V_MCLIPL, 44, 196, 130, 10
-    EDITTEXT IDC_V_MCLIP, 170, 196, 36, 11, ES_NUMBER | ES_AUTOHSCROLL | NOT WS_BORDER , 0
-    LTEXT "Auto-lock idle (minutes, 0=off):", IDC_V_MIDLEL, 44, 209, 130, 10
-    EDITTEXT IDC_V_MIDLE, 170, 209, 36, 11, ES_NUMBER | ES_AUTOHSCROLL | NOT WS_BORDER , 0
-    LTEXT "Password reminder (days, 0=off):", IDC_V_MPWDL, 44, 222, 130, 10
-    EDITTEXT IDC_V_MPWD, 170, 222, 36, 11, ES_NUMBER | ES_AUTOHSCROLL | NOT WS_BORDER , 0
-
-    LTEXT "Minimum RSA key size", IDC_V_MRSAL, 30, 240, 90, 10
-    PUSHBUTTON "", IDC_V_MRSA, 130, 238, 96, 14, BS_OWNERDRAW
-    LTEXT "Block P-256 in Hello", IDC_V_MCURVEL, 30, 256, 90, 10
-    PUSHBUTTON "", IDC_V_MCURVE, 130, 254, 96, 14, BS_OWNERDRAW
-    LTEXT "", IDC_V_MKEYSTATE, 248, 240, 206, 40
-
-    LTEXT "Summon hotkey", IDC_V_MHOTKL, 30, 272, 90, 10
-    PUSHBUTTON "", IDC_V_MHOTK, 130, 270, 96, 14, BS_OWNERDRAW
-
-    LTEXT "Color scheme", IDC_V_MTHEMEL, 30, 288, 90, 10
-    ; caption left EMPTY on purpose: gui_apply_scheme writes the live scheme name here.
-    ; A plausible-looking placeholder ("Dark") hid that call failing for a whole refactor.
-    PUSHBUTTON "", IDC_V_MTHEME, 130, 286, 96, 14, BS_OWNERDRAW
-
-    LTEXT "Backdrop", IDC_V_MBKDL, 30, 304, 90, 10
-    PUSHBUTTON "", IDC_V_MBKD, 130, 302, 96, 14, BS_OWNERDRAW
-
-    PUSHBUTTON "Import secrets...", IDC_V_MIMPORT, 30, 319, 96, 14, BS_OWNERDRAW
-    PUSHBUTTON "Export secrets...", IDC_V_MEXPORT, 130, 319, 96, 14, BS_OWNERDRAW
+    LTEXT "Appearance && shortcuts", IDC_V_PAGE_LOOK, 138, 32, 322, 14
+    LTEXT "Summon hotkey", IDC_V_MHOTKL, 138, 55, 180, 11
+    PUSHBUTTON "", IDC_V_MHOTK, 362, 53, 99, 14, BS_OWNERDRAW
+    LTEXT "Choose the keyboard shortcut that brings Vordr to the front.", IDC_V_MHOTKDESC, 138, 68, 323, 26
+    LTEXT "Color scheme", IDC_V_MTHEMEL, 138, 101, 180, 11
+    PUSHBUTTON "", IDC_V_MTHEME, 362, 99, 99, 14, BS_OWNERDRAW
+    LTEXT "Cycle through the color palettes or follow the Windows light or dark theme.", IDC_V_MTHEMEDESC, 138, 114, 323, 26
+    LTEXT "Backdrop", IDC_V_MBKDL, 138, 147, 180, 11
+    PUSHBUTTON "", IDC_V_MBKD, 362, 145, 99, 14, BS_OWNERDRAW
+    LTEXT "Choose a background for this vault. Select Flat for a solid color.", IDC_V_MBKDDESC, 138, 160, 323, 26
 }
 
 DLG_CREATE DIALOGEX 0, 0, 300, 292

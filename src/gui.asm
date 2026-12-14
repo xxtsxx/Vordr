@@ -328,6 +328,7 @@ extern anim_settings:proc
 extern g_anim_pref:dword
 extern col_mix:proc                      ; theme.asm
 extern theme_glass_tint:proc
+extern g_br_frame:qword
 extern g_br_bg:qword
 extern g_br_panel:qword
 extern g_br_side:qword
@@ -815,7 +816,6 @@ IDC_V_TKEYREVEAL equ 229
 EM_SETPASSWORDCHAR equ 0CCh
 SECRET_MASK  equ 2022h                ; bullet mask char for the secret field
 IDC_V_MTITLE equ 218
-IDC_V_MPOLL  equ 219
 IDC_V_MLENL  equ 220
 IDC_V_MLEN   equ 221
 IDC_V_MCLSL  equ 222
@@ -837,7 +837,6 @@ IDC_V_MIDLE  equ 260                  ; idle-minutes edit
 IDC_V_MWLKL  equ 261                  ; "Lock with Windows" label
 IDC_V_MWLK   equ 262                  ; lock-with-Windows toggle
 IDC_V_MNOPREVL   equ 263              ; "Disable attachment preview" label
-IDC_V_MTOUTS equ 266                  ; "Timeouts" section heading
 IDC_V_MPWDL  equ 277                  ; C9: "Password reminder (days)" label
 IDC_V_MPWD   equ 278                  ; C9: reminder interval edit
 IDC_RM_TEXT  equ 279                  ; C9 reminder dialog: explanatory text
@@ -859,6 +858,41 @@ IDC_V_MCURVE   equ 311
 IDC_V_MKEYSTATE equ 312
 IDC_V_MRSAL    equ 313
 IDC_V_MCURVEL  equ 314
+IDC_V_NAV_TPM equ 320
+IDC_V_NAV_PIN equ 321
+IDC_V_NAV_PRIVACY equ 322
+IDC_V_NAV_TIME equ 323
+IDC_V_NAV_LOOK equ 324
+IDC_V_PAGE_TPM equ 330
+IDC_V_PAGE_PIN equ 331
+IDC_V_PAGE_PRIVACY equ 332
+IDC_V_PAGE_TIME equ 333
+IDC_V_PAGE_LOOK equ 334
+IDC_V_MTRIESINFO equ 340
+IDC_V_MRSAINFO equ 341
+IDC_V_MCURVEINFO equ 342
+IDC_V_MTRIVINFO equ 343
+IDC_V_MTPMDESC equ 350
+IDC_V_MTPMTRIESDESC equ 351
+IDC_V_MRSADESC equ 352
+IDC_V_MCURVEDESC equ 353
+IDC_V_MLENDESC equ 354
+IDC_V_MCLSDESC equ 355
+IDC_V_MPINLENDESC equ 356
+IDC_V_MPINTRIVDESC equ 357
+IDC_V_MSECDDESC equ 358
+IDC_V_MWLKDESC equ 359
+IDC_V_MNOPREVDESC equ 360
+IDC_V_MNOPHONDESC equ 361
+IDC_V_MNOHISTDESC equ 362
+IDC_V_MCLIPDESC equ 363
+IDC_V_MIDLEDESC equ 364
+IDC_V_MPWDDESC equ 365
+IDC_V_MHOTKDESC equ 366
+IDC_V_MTHEMEDESC equ 367
+IDC_V_MBKDDESC equ 368
+IDC_V_MDIVIDER equ 370
+IDC_V_MFOOTRULE equ 371
 IDC_V_TOAST   equ 296                 ; clipboard copy toast + countdown pill (#2)
 IDC_V_COLORPW equ 244                 ; overlay: colored revealed secret (owner-draw)
 IDC_V_MEXPORT equ 245                 ; "Export secrets..." button (.vaultz archive)
@@ -1248,7 +1282,18 @@ WSTR t_tpminfo,     <TPM Unlock>
 WSTR s_key_policy,  <No available key met the RSA or Windows Hello policy. Use your master password.>
 WSTR s_policy_save, <The key settings could not be saved or were changed by an administrator. Vordr has reloaded the saved policy and skipped enrollment.>
 WSTR s_key_block,   <Key policy blocks this shortcut. Use your master password. To replace it, save TPM Unlock as Off, then enable it again.>
-WSTR s_key_hint,    <RSA applies to TPM and Hello keys. Blocking P-256 for all credentials also blocks older Hello records with an unknown key type.>
+s_key_hint dw 0
+WSTR t_key_notice, <About this shortcut>
+WSTR t_key_block, <Key policy blocks this shortcut>
+WSTR s_key_fix, <Use your master password. To replace the shortcut, set TPM Unlock to Off, close Settings to save, then enable it again.>
+WSTR t_triesinfo, <TPM PIN max attempts>
+WSTR m_triesinfo, <This limit applies to TPM + PIN. After the last incorrect PIN, Vordr removes the shortcut from this device. Unlock with your master password to set up a new shortcut. A blocked key does not count as a wrong PIN.>
+WSTR t_rsainfo, <Minimum RSA key size>
+WSTR m_rsainfo, <This applies to TPM and Hello RSA keys. Vordr tries 4096, 3072, then 2048 bits for the TPM, stopping at your minimum. It warns on 2048. Above 2048, older Hello keys of unknown type are also blocked.>
+WSTR t_curveinfo, <Block P-256 in Hello>
+WSTR m_curveinfo, <P-256 is a Hello signing key type. Off allows it as a last choice. Block it for new credentials to exclude it during setup, or for all credentials to also block existing P-256 and unknown keys. The RSA minimum still applies.>
+WSTR t_trivinfo, <Reject trivial PINs>
+WSTR m_trivinfo, <Reject patterns such as repeated digits (000000), sequences (123456), repeating groups (121212) and palindromes (123321). This applies to PIN fields in entries and when setting up TPM + PIN.>
 WSTR s_key_legacy,  <This vault has an older Hello credential with an unknown signing algorithm. Re-enroll to record the key type.>
 WSTR s_key_p256,    <This vault uses a P-256 Hello credential. Re-enroll with P-256 blocked to request a different key.>
 WSTR s_key_rsa2048, <Windows Hello uses RSA-2048 for this vault. The TPM wrapping key is separate.>
@@ -1946,6 +1991,40 @@ SR_MAX   equ 32                 ; dd  clamp ceiling (SK_NUM)
 SR_FLAGS equ 36                 ; dd  SF_*
 SR_SIZE  equ 40
 
+; One zero-terminated list per navigation button in DLG_SETTINGS order.
+settings_icons dw 0EA18h, 0E8D7h, 0E72Eh, 0E823h, 0E7F4h
+settings_pages label word
+    dw IDC_V_PAGE_TPM
+    dw IDC_V_MTPML, IDC_V_MTPMINFO, IDC_V_MTPM, IDC_V_MTPMDESC
+    dw IDC_V_MTPMTRIESL, IDC_V_MTRIESINFO, IDC_V_MTPMTRIES, IDC_V_MTPMTRIESDESC
+    dw IDC_V_MRSAL, IDC_V_MRSAINFO, IDC_V_MRSA, IDC_V_MRSADESC
+    dw IDC_V_MCURVEL, IDC_V_MCURVEINFO, IDC_V_MCURVE, IDC_V_MCURVEDESC
+    dw IDC_V_MKEYSTATE
+    dw 0
+    dw IDC_V_PAGE_PIN
+    dw IDC_V_MLENL, IDC_V_MLEN, IDC_V_MLENDESC
+    dw IDC_V_MCLSL, IDC_V_MCLS, IDC_V_MCLSDESC
+    dw IDC_V_MPINLENL, IDC_V_MPINLEN, IDC_V_MPINLENDESC
+    dw IDC_V_MPINTRIVL, IDC_V_MTRIVINFO, IDC_V_MPINTRIV, IDC_V_MPINTRIVDESC
+    dw 0
+    dw IDC_V_PAGE_PRIVACY
+    dw IDC_V_MSECDL, IDC_V_MSECINFO, IDC_V_MSECD, IDC_V_MSECDDESC
+    dw IDC_V_MWLKL, IDC_V_MWLK, IDC_V_MWLKDESC
+    dw IDC_V_MNOPREVL, IDC_V_MNOPREVINFO, IDC_V_MNOPREV, IDC_V_MNOPREVDESC
+    dw IDC_V_MNOPHONL, IDC_V_MNOPHON, IDC_V_MNOPHONDESC
+    dw IDC_V_MNOHISTL, IDC_V_MNOHIST, IDC_V_MNOHISTDESC
+    dw 0
+    dw IDC_V_PAGE_TIME
+    dw IDC_V_MCLIPL, IDC_V_MCLIP, IDC_V_MCLIPDESC
+    dw IDC_V_MIDLEL, IDC_V_MIDLE, IDC_V_MIDLEDESC
+    dw IDC_V_MPWDL, IDC_V_MPWD, IDC_V_MPWDDESC
+    dw 0
+    dw IDC_V_PAGE_LOOK
+    dw IDC_V_MHOTKL, IDC_V_MHOTK, IDC_V_MHOTKDESC
+    dw IDC_V_MTHEMEL, IDC_V_MTHEME, IDC_V_MTHEMEDESC
+    dw IDC_V_MBKDL, IDC_V_MBKD, IDC_V_MBKDDESC
+    dw 0
+
 align 8
 g_setrows label byte
     dd IDC_V_MLEN,    SK_NUM
@@ -2124,6 +2203,9 @@ g_br_dgreen dq ?
 g_reqbuf    dw 768 dup (?)            ; formatted password-requirements callout text
 g_numtmp    db 16 dup (?)             ; scratch for uint-to-decimal
 g_vault_lock dd ?                     ; 1 = vault path set by HKLM (locked)
+g_settings_page dd ?
+g_notice_title dq ?
+public g_menu_open
 g_menu_open  dd ?                     ; 1 = settings overlay is showing
 g_revealed  dd ?
 public g_clip_seq
@@ -11170,6 +11252,12 @@ gss_bg_plain:
     WINCALL FillRect, qword ptr [rbp-32], addr rbp-88, qword ptr [g_br_bg]
 
 gss_draw_txt:
+    WINCALL GetParent, qword ptr [rbp-8]
+    cmp     rax, qword ptr [g_settings_hwnd]
+    jne     gss_normal
+    WINCALL gui_settings_draw, qword ptr [rbp-8], qword ptr [rbp-32]
+    jmp     gss_blit
+gss_normal:
     WINCALL SendMessageW, qword ptr [rbp-8], WM_GETFONT, 0, 0
     test    rax, rax
     jnz     @F
@@ -11200,6 +11288,7 @@ gss_draw_txt:
 @@: WINCALL DrawTextW, qword ptr [rbp-32], addr g_comp_wbuf, -1, addr rbp-88, r9d
 gss_txt_done:
     WINCALL SelectObject, qword ptr [rbp-32], qword ptr [rbp-56]
+gss_blit:
     WINCALL BitBlt, qword ptr [rbp-24], 0, 0, dword ptr [rbp-80], dword ptr [rbp-76], \
             qword ptr [rbp-32], 0, 0, SRCCOPY_
     WINCALL SelectObject, qword ptr [rbp-32], qword ptr [rbp-48]
@@ -19370,9 +19459,13 @@ gui_key_labels proc frame
     lea     r8, [s_hello_compat]
 @@: WINCALL SetDlgItemTextW, qword ptr [g_settings_hwnd], IDC_V_MCURVE, r8
     call    vault_tpm_allowed
-    lea     r8, [s_key_block]
+    lea     rdx, [t_key_block]
+    mov     qword ptr [g_notice_title], rdx
+    lea     r8, [s_key_fix]
     cmp     eax, -1
     je      gkl_show
+    lea     rdx, [t_key_notice]
+    mov     qword ptr [g_notice_title], rdx
     lea     r8, [s_key_hint]
     cmp     eax, TPM_MODE_HELLO
     jne     gkl_show
@@ -20169,6 +20262,214 @@ gui_addfield_menu endp
 ; hide, the settings rows live in their own coordinate space, and no painter needs to
 ; know settings exists.
 ;
+; Page switches only change visibility. The existing controls keep unsaved
+; edits, their policy locks and their original keyboard order.
+gui_settings_page proc frame
+    FRAME_PROLOG 96
+    mov     dword ptr [g_settings_page], ecx
+    lea     rax, [settings_pages]
+    mov     qword ptr [rbp-16], rax
+    mov     dword ptr [rbp-20], IDC_V_NAV_TPM
+gpage_next:
+    mov     rax, qword ptr [rbp-16]
+    movzx   edx, word ptr [rax]
+    add     qword ptr [rbp-16], 2
+    test    edx, edx
+    jz      gpage_end_page
+    WINCALL GetDlgItem, qword ptr [g_settings_hwnd], edx
+    test    rax, rax
+    jz      gpage_next
+    xor     edx, edx                         ; SW_HIDE or SW_SHOWNOACTIVATE
+    mov     ecx, dword ptr [rbp-20]
+    cmp     ecx, dword ptr [g_settings_page]
+    jne     @F
+    mov     edx, 4
+@@: WINCALL ShowWindow, rax, edx
+    jmp     gpage_next
+gpage_end_page:
+    inc     dword ptr [rbp-20]
+    cmp     dword ptr [rbp-20], IDC_V_NAV_LOOK
+    jbe     gpage_next
+    WINCALL RedrawWindow, qword ptr [g_settings_hwnd], 0, 0, 085h
+    FRAME_EPILOG
+    ret
+gui_settings_page endp
+
+; Shared by the normal WM_PAINT / WM_DRAWITEM paths and the animated
+; compositor. Draw in child-local coordinates, using the current palette.
+gui_settings_draw proc frame
+    FRAME_PROLOG 688
+    mov     qword ptr [rbp-16], rcx           ; hwnd
+    mov     qword ptr [rbp-24], rdx           ; hdc
+    WINCALL SaveDC, qword ptr [rbp-24]
+    mov     dword ptr [rbp-28], eax
+    WINCALL GetClientRect, qword ptr [rbp-16], addr rbp-48
+    WINCALL GetDlgCtrlID, qword ptr [rbp-16]
+    mov     dword ptr [rbp-32], eax
+    mov     word ptr [rbp-608], 0
+    WINCALL GetWindowTextW, qword ptr [rbp-16], addr rbp-608, 256
+    WINCALL SetBkMode, qword ptr [rbp-24], 1
+    WINCALL SetTextColor, qword ptr [rbp-24], dword ptr [g_col_text]
+    WINCALL SelectObject, qword ptr [rbp-24], qword ptr [g_cardfont]
+    mov     eax, dword ptr [rbp-32]
+    cmp     eax, IDC_V_MDIVIDER
+    jae     gsd_rule
+    cmp     eax, IDC_V_MTPMDESC
+    jae     gsd_desc
+    cmp     eax, IDC_V_MKEYSTATE
+    je      gsd_notice
+    cmp     eax, IDC_V_MTITLE
+    je      gsd_heading
+    cmp     eax, IDC_V_PAGE_TPM
+    jb      gsd_label
+    cmp     eax, IDC_V_PAGE_LOOK
+    ja      gsd_label
+    cmp     dword ptr [g_col_dark], 0
+    je      gsd_heading
+    WINCALL SetTextColor, qword ptr [rbp-24], dword ptr [g_col_accent]
+gsd_heading:
+    WINCALL SelectObject, qword ptr [rbp-24], qword ptr [g_titlefont]
+gsd_label:
+    mov     r9d, 24h                          ; DT_VCENTER | DT_SINGLELINE
+    jmp     gsd_text
+gsd_desc:
+    WINCALL SelectObject, qword ptr [rbp-24], qword ptr [g_dlgfont]
+    WINCALL SetTextColor, qword ptr [rbp-24], dword ptr [g_col_textdim]
+    ; Leave the value column clear and keep the explanatory lines short.
+    mov     eax, dword ptr [rbp-40]
+    mov     dword ptr [rbp-68], eax
+    imul    eax, eax, 2
+    xor     edx, edx
+    mov     ecx, 3
+    div     ecx
+    mov     dword ptr [rbp-40], eax
+    WINCALL DrawTextW, qword ptr [rbp-24], addr rbp-608, -1, addr rbp-48, 10h
+    mov     eax, dword ptr [rbp-68]
+    mov     dword ptr [rbp-40], eax
+    mov     eax, dword ptr [rbp-36]
+    dec     eax
+    mov     dword ptr [rbp-44], eax
+gsd_rule:
+    WINCALL FillRect, qword ptr [rbp-24], addr rbp-48, qword ptr [g_br_frame]
+    jmp     gsd_done
+gsd_notice:
+    cmp     word ptr [rbp-608], 0
+    je      gsd_done
+    WINCALL FillRect, qword ptr [rbp-24], addr rbp-48, qword ptr [g_br_panel]
+    mov     eax, 0078CFFFh
+    cmp     dword ptr [g_col_dark], 0
+    jne     @F
+    mov     eax, 00064C80h
+@@: mov     dword ptr [rbp-52], eax
+    WINCALL CreateSolidBrush, eax
+    mov     qword ptr [rbp-64], rax
+    WINCALL FrameRect, qword ptr [rbp-24], addr rbp-48, rax
+    WINCALL DeleteObject, qword ptr [rbp-64]
+    add     dword ptr [rbp-48], 13
+    sub     dword ptr [rbp-40], 13
+    add     dword ptr [rbp-44], 9
+    WINCALL SetTextColor, qword ptr [rbp-24], dword ptr [rbp-52]
+    WINCALL DrawTextW, qword ptr [rbp-24], qword ptr [g_notice_title], -1, addr rbp-48, 20h
+    add     dword ptr [rbp-44], 22
+    WINCALL SelectObject, qword ptr [rbp-24], qword ptr [g_dlgfont]
+    WINCALL SetTextColor, qword ptr [rbp-24], dword ptr [g_col_text]
+    mov     r9d, 10h                          ; DT_WORDBREAK
+gsd_text:
+    WINCALL DrawTextW, qword ptr [rbp-24], addr rbp-608, -1, addr rbp-48, r9d
+gsd_done:
+    WINCALL RestoreDC, qword ptr [rbp-24], dword ptr [rbp-28]
+    FRAME_EPILOG
+    ret
+gui_settings_draw endp
+
+; Owner-drawn navigation, help and file actions. The selected entry uses
+; both a raised background and an accent rail, including on light palettes.
+gui_settings_button proc frame
+    FRAME_PROLOG 256
+    mov     rax, qword ptr [rcx+24]
+    mov     qword ptr [rbp-16], rax
+    mov     rax, qword ptr [rcx+32]
+    mov     qword ptr [rbp-24], rax
+    mov     eax, dword ptr [rcx+4]
+    mov     dword ptr [rbp-28], eax
+    WINCALL SaveDC, qword ptr [rbp-24]
+    mov     dword ptr [rbp-32], eax
+    WINCALL GetClientRect, qword ptr [rbp-16], addr rbp-48
+    WINCALL gpu_fill_child_bg, qword ptr [rbp-24], qword ptr [rbp-16], addr rbp-48
+    test    eax, eax
+    jnz     @F
+    WINCALL FillRect, qword ptr [rbp-24], addr rbp-48, qword ptr [g_br_bg]
+@@: WINCALL SetBkMode, qword ptr [rbp-24], 1
+    mov     word ptr [rbp-192], 0
+    WINCALL GetWindowTextW, qword ptr [rbp-16], addr rbp-192, 56
+    mov     eax, dword ptr [g_col_text]
+    cmp     dword ptr [g_col_dark], 0
+    je      @F
+    mov     eax, dword ptr [g_col_accent]
+@@: mov     dword ptr [rbp-52], eax
+    WINCALL GetFocus
+    cmp     rax, qword ptr [rbp-16]
+    jne     @F
+    WINCALL FrameRect, qword ptr [rbp-24], addr rbp-48, qword ptr [g_br_frame]
+@@: mov     eax, dword ptr [rbp-28]
+    sub     eax, IDC_V_NAV_TPM
+    cmp     eax, IDC_V_NAV_LOOK - IDC_V_NAV_TPM
+    ja      gsb_other
+    lea     rdx, [settings_icons]
+    movzx   eax, word ptr [rdx+rax*2]
+    mov     word ptr [rbp-56], ax
+    mov     eax, dword ptr [rbp-28]
+    cmp     eax, dword ptr [g_settings_page]
+    je      gsb_active
+    mov     eax, dword ptr [g_col_text]
+    mov     dword ptr [rbp-52], eax
+    jmp     gsb_icon
+gsb_active:
+    WINCALL CreateSolidBrush, dword ptr [g_col_sel]
+    mov     qword ptr [rbp-64], rax
+    WINCALL FillRect, qword ptr [rbp-24], addr rbp-48, rax
+    WINCALL DeleteObject, qword ptr [rbp-64]
+    mov     eax, dword ptr [rbp-40]
+    mov     dword ptr [rbp-68], eax
+    mov     dword ptr [rbp-40], 3
+    WINCALL CreateSolidBrush, dword ptr [g_col_accent]
+    mov     qword ptr [rbp-64], rax
+    WINCALL FillRect, qword ptr [rbp-24], addr rbp-48, rax
+    WINCALL DeleteObject, qword ptr [rbp-64]
+    mov     eax, dword ptr [rbp-68]
+    mov     dword ptr [rbp-40], eax
+    jmp     gsb_icon
+gsb_other:
+    cmp     dword ptr [rbp-28], IDC_V_MIMPORT
+    je      gsb_import
+    cmp     dword ptr [rbp-28], IDC_V_MEXPORT
+    jne     gsb_info
+    mov     word ptr [rbp-56], 0E898h
+    jmp     gsb_file
+gsb_import:
+    mov     word ptr [rbp-56], 0E896h
+gsb_file:
+    WINCALL FrameRect, qword ptr [rbp-24], addr rbp-48, qword ptr [g_br_frame]
+gsb_icon:
+    WINCALL SetTextColor, qword ptr [rbp-24], dword ptr [rbp-52]
+    WINCALL SelectObject, qword ptr [rbp-24], qword ptr [g_iconfont]
+    mov     dword ptr [rbp-48], 11
+    WINCALL DrawTextW, qword ptr [rbp-24], addr rbp-56, 1, addr rbp-48, 24h
+    mov     dword ptr [rbp-48], 39
+    WINCALL SelectObject, qword ptr [rbp-24], qword ptr [g_dlgfont]
+    WINCALL DrawTextW, qword ptr [rbp-24], addr rbp-192, -1, addr rbp-48, 24h
+    jmp     gsb_done
+gsb_info:
+    mov     word ptr [rbp-56], 0E946h         ; Info
+    WINCALL SetTextColor, qword ptr [rbp-24], dword ptr [rbp-52]
+    WINCALL SelectObject, qword ptr [rbp-24], qword ptr [g_iconfont]
+    WINCALL DrawTextW, qword ptr [rbp-24], addr rbp-56, 1, addr rbp-48, 25h
+gsb_done:
+    WINCALL RestoreDC, qword ptr [rbp-24], dword ptr [rbp-32]
+    FRAME_EPILOG
+    ret
+gui_settings_button endp
+
 ; settings_proc keeps NO logic of its own: WM_COMMAND / WM_DRAWITEM / WM_MEASUREITEM
 ; are forwarded to the vault window, so every existing handler works unchanged.
 ; =============================================================================
@@ -20532,6 +20833,12 @@ cdh_stat:
     jmp     cdh_odraw
 
 cdh_stat_txt:
+    mov     rax, qword ptr [g_excl_par]
+    cmp     rax, qword ptr [g_settings_hwnd]
+    jne     cdh_normal
+    WINCALL gui_settings_draw, qword ptr [rbp-16], qword ptr [g_comp_hdc]
+    jmp     cdh_rest
+cdh_normal:
     WINCALL SendMessageW, qword ptr [rbp-16], WM_GETFONT, 0, 0
     test    rax, rax
     jnz     @F
@@ -20703,7 +21010,7 @@ gui_present_composite proc frame
     jmp     gpc_blit
 
 gpc_settings:
-    ; ---- Settings View: compose full backdrop + header + glass edits + all 38 controls ----
+    ; ---- Settings view: compose the current page and shared controls ----
     mov     rcx, qword ptr [g_comp_hdc]
     mov     rdx, qword ptr [rbp-16]
     call    gpu_paint_bg
@@ -21033,6 +21340,8 @@ gui_menu_open proc frame
     call    gui_clip_children                 ;   rows are created after vp_init's pass
     mov     rcx, qword ptr [rbp-24]
     call    gui_settings_size                 ; cover the client area, then show
+    mov     ecx, IDC_V_NAV_TPM
+    call    gui_settings_page
     WINCALL ShowWindow, qword ptr [g_settings_hwnd], SW_SHOW
     call    gui_settings_populate             ; every row: value + HKLM gating
     call    gui_key_labels
@@ -21697,6 +22006,25 @@ vp_tdraw:
     mov     r9, qword ptr [rbp-40]
     mov     r10, r9
     mov     eax, dword ptr [r10+4]
+    cmp     eax, IDC_V_NAV_TPM
+    jb      vp_draw_info
+    cmp     eax, IDC_V_NAV_LOOK
+    jbe     vp_draw_settings
+    cmp     eax, IDC_V_MTRIESINFO
+    jb      vp_draw_info
+    cmp     eax, IDC_V_MTRIVINFO
+    jbe     vp_draw_settings
+vp_draw_info:
+    cmp     eax, IDC_V_MTPMINFO
+    je      vp_draw_settings
+    cmp     eax, IDC_V_MSECINFO
+    je      vp_draw_settings
+    cmp     eax, IDC_V_MNOPREVINFO
+    je      vp_draw_settings
+    cmp     eax, IDC_V_MIMPORT
+    je      vp_draw_settings
+    cmp     eax, IDC_V_MEXPORT
+    je      vp_draw_settings
     cmp     eax, IDC_V_MPINTRIV               ; reject-trivial-PINs Fluent pill toggle
     je      vp_tdraw_tpintriv
     cmp     eax, IDC_V_MNOHIST               ; the two privacy pill toggles
@@ -21733,6 +22061,10 @@ vp_tdraw:
     cmp     edx, DS_DOWN
     je      vp_tdraw_chev
     jmp     vp_tdraw_def
+vp_draw_settings:
+    mov     rcx, r9
+    call    gui_settings_button
+    jmp     vp_tdraw_done
 vp_tdraw_header:
     mov     rcx, r9
     call    gui_draw_header
@@ -22150,6 +22482,26 @@ vp_cmd_disp:
     jnz     vp_handled                        ;   an edit's stray notifs (EN_UPDATE, EN_MAXTEXT,
     jmp     vp_dyn                            ;   ...) must never fire a row button action
 vp_cmd_fixed:
+    cmp     eax, IDC_V_NAV_TPM
+    jb      vp_notnav
+    cmp     eax, IDC_V_NAV_LOOK
+    ja      vp_notnav
+    cmp     dword ptr [g_menu_open], 0
+    je      vp_handled
+    test    r10d, r10d
+    jnz     vp_handled
+    mov     ecx, eax
+    call    gui_settings_page
+    jmp     vp_handled
+vp_notnav:
+    cmp     eax, IDC_V_MTRIESINFO
+    je      vp_triesinfo
+    cmp     eax, IDC_V_MRSAINFO
+    je      vp_rsainfo
+    cmp     eax, IDC_V_MCURVEINFO
+    je      vp_curveinfo
+    cmp     eax, IDC_V_MTRIVINFO
+    je      vp_trivinfo
     cmp     eax, IDC_T_CLOSE                  ; custom caption button (only Close remains)
     je      vp_lock_req
     cmp     eax, IDC_T_NEW                    ; title-bar control dock
@@ -22580,6 +22932,18 @@ vp_fav_toggle:
     call    gui_update_fav_glyph
     mov     rcx, qword ptr [rbp-8]               ; persist immediately
     call    gui_commit_marker
+    jmp     vp_handled
+vp_triesinfo:
+    WINCALL gui_msgbox, qword ptr [rbp-8], addr m_triesinfo, addr t_triesinfo, <MB_OK or MB_ICONINFORMATION>
+    jmp     vp_handled
+vp_rsainfo:
+    WINCALL gui_msgbox, qword ptr [rbp-8], addr m_rsainfo, addr t_rsainfo, <MB_OK or MB_ICONINFORMATION>
+    jmp     vp_handled
+vp_curveinfo:
+    WINCALL gui_msgbox, qword ptr [rbp-8], addr m_curveinfo, addr t_curveinfo, <MB_OK or MB_ICONINFORMATION>
+    jmp     vp_handled
+vp_trivinfo:
+    WINCALL gui_msgbox, qword ptr [rbp-8], addr m_trivinfo, addr t_trivinfo, <MB_OK or MB_ICONINFORMATION>
     jmp     vp_handled
 vp_tpminfo:
     WINCALL gui_msgbox, qword ptr [rbp-8], addr m_tpminfo, addr t_tpminfo, \

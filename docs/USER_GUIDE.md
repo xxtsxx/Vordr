@@ -122,19 +122,39 @@ the selection slides between entries, an entry cross-fades into the next one,
 focus underlines expand from center, toggle pills slide, and rows and buttons
 fade their highlight in and out (an administrator can override this with the
 `ui_anim` policy value: `0` follow Windows, `1` always, `2` never).
-**Settings > Color scheme** cycles sequentially through three light palettes (*Light*,
+
+### Settings sidebar
+
+Open the gear in the lower left to change settings. Switch pages to review or
+edit another group. Select the gear again to close Settings and save your edits.
+The **i** buttons explain the options in more detail.
+
+| Page | Controls |
+|---|---|
+| **TPM & Hello** | TPM Unlock, PIN attempt limit, minimum RSA key size and P-256 policy |
+| **Password & PIN** | Password length and character types, minimum PIN length and rejection of trivial PINs |
+| **Privacy & locking** | Secure Unlock, locking with Windows, attachment previews, phonetic reader and history |
+| **Timeouts** | Clipboard clearing, idle lock and master password reminders |
+| **Appearance** | Summon hotkey, color scheme and backdrop |
+
+**Import secrets** and **Export secrets** stay available below every page.
+
+**Settings > Appearance > Color scheme** cycles sequentially through three light palettes (*Light*,
 *Sepia*, *Solarized*) and six dark palettes (*Nord*, *Midnight*, *Sapphire*,
 *Gruvbox*, *Catppuccin*, *OLED Black*), plus *Follow Windows*
 (`ui_scheme`: `0..8` for the palettes, `6` default, `9` to switch automatically
 between your last-chosen light and dark palettes when Windows toggles Light/Dark mode).
-**Settings > Backdrop** cycles the main window surface across sixteen static
+**Settings > Appearance > Backdrop** cycles the main window surface across sixteen static
 GPU-computed procedural styles (*Cut planes*, *Low-poly neon*, *Corner mosaic*,
 *Crystal rim*, *Guardian sigil*, *Cipher rings*, *Intaglio print*, *Leaf*,
 *Shadow*, *Tattoo*, *Nebula*, *Mariusgenser*, *Matrix*, *Tron*, *Event horizon*,
 *Spiderweb*) plus *Flat* (enforceable via `ui_backdrop`: `0..15` for the
 procedural styles, `16` for flat). Each backdrop is rendered once
 into a cached bitmap when the window size, color scheme, or backdrop choice
-changes, using zero GPU or CPU during normal interaction. On the Home overview, a
+changes. In Settings, the Guardian sigil moves below the navigation buttons
+so that the text and controls stay clear of the artwork.
+
+On the Home overview, a
 circular health ring summarizes vault password hygiene, clicking the *Weak*,
 *Reused*, or *Ageing* stat cards filters the entry list directly (click
 *Secrets* or the active card again to show all entries), and a bottom-aligned
@@ -185,13 +205,13 @@ against kernel-level or `SYSTEM`/admin attackers.
 
 ### TPM convenience unlock
 
-**Settings > TPM Unlock** lets you choose how this PC's TPM 2.0 chip unlocks the vault:
+**Settings > TPM & Hello > TPM Unlock** lets you choose how this PC's TPM 2.0 chip unlocks the vault:
 
 - **Off:** always require your master password.
 - **TPM only (default when a TPM is available):** unseals silently on this PC.
 - **TPM + PIN:** pairs the TPM with a Vordr PIN (minimum 6 characters by default; digits
   or letters allowed). Failed attempts are recorded under a rotating TPM state key so
-  registry backups cannot reset the counter; after **TPM PIN max tries** failed attempts
+  registry backups cannot reset the counter; after **TPM PIN max attempts** failed attempts
   (default `3`), Vordr deletes the TPM shortcut and requires your master password.
 - **TPM + Hello:** requires both this PC's TPM key and Windows Hello (face, fingerprint,
   or Windows Hello PIN).

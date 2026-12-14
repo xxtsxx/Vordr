@@ -41,7 +41,7 @@ cbuffer BackdropCB : register(b0)
     uint  u_col_acc;      // COLORREF 0x00BBGGRR
     uint  u_col_acc2;     // COLORREF 0x00BBGGRR
 
-    uint  u_mode;         // 0..22 procedural GPU style
+    uint  u_mode;         // 0..15 procedural style, bit 8 places the Guardian in Settings
     uint  u_dark;         // 1 = dark scheme, 0 = light scheme
     uint  u_pad0;
     uint  u_pad1;
@@ -243,7 +243,7 @@ void CSMain(uint3 dtid : SV_DispatchThreadID)
     float  w2    = 0.0;
 
     [branch]
-    switch (u_mode)
+    switch (u_mode & 255u)
     {
     // =========================================================================
     // 0: Cut planes (layered shadowed diagonal folds + under-fold glow)
@@ -511,7 +511,10 @@ void CSMain(uint3 dtid : SV_DispatchThreadID)
         float floorFade = smoothstep(horizonY - 0.03, 1.0, uv.y);
         matte = lerp(bg, panel, 0.14 * (1.0 - uv.y) + 0.22 * floorFade);
 
-        float2 gc = float2((uv.x - 0.73) * aspect, uv.y - 0.56) * 2.55;
+        // The navigation stays fixed in logical pixels as the vault grows.
+        bool sidebar = (u_mode & 256u) != 0u;
+        float2 gc = sidebar ? (float2(dtid.xy) + 0.5 - float2(110.0, 480.0)) / 158.0
+                            : float2((uv.x - 0.73) * aspect, uv.y - 0.56) * 2.55;
         float2 sym = float2(abs(gc.x), gc.y);
         float aa = invH * 3.0;
 
@@ -526,6 +529,8 @@ void CSMain(uint3 dtid : SV_DispatchThreadID)
 
         float aura = exp(-max(0.0, dUnion) * 4.8);
         float bounce = exp(-pow((uv.x - 0.73) * 3.6, 2.0)) * exp(-abs(uv.y - (horizonY + 0.05)) * 9.5);
+        if (sidebar)
+            bounce = exp(-gc.x * gc.x * 2.0 - abs(gc.y - 0.57) * 12.0);
         float tg = saturate(0.5 + gc.y);
 
         if (isDark)

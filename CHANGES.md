@@ -13,7 +13,8 @@ in [docs/RELEASES.md](docs/RELEASES.md).
 
 - New TPM shortcuts prefer RSA-4096, then RSA-3072, with a warning for RSA-2048. Users and administrators can set a minimum RSA size. PIN key rotation preserves the enrolled size.
 - New Windows Hello credentials exclude P-256 by default. A stricter setting also blocks existing P-256 and unclassified credentials. New Hello shortcuts record the signing key type and require Vordr 1.1.2 or later. The vault file format and master-password access are unchanged.
-- The MSI wizard and command line can set both key policies as editable defaults or locked machine policies. In Settings, both controls now line up with Summon hotkey, Color scheme and Backdrop.
+- The MSI wizard and command line can set both key policies as editable defaults or locked machine policies.
+- Settings now has a five-page sidebar. TPM Unlock, the PIN attempt limit and both key policies share a page with a wrapping shortcut warning. Inline descriptions and help buttons explain RSA, P-256 and trivial PINs. The Guardian sigil sits below the navigation.
 - The trust and deployment guides explain the key policies, compatibility limits and post-quantum migration considerations.
 
 ### Fixed in 1.1.2
