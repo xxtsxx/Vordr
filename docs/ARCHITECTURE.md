@@ -106,7 +106,7 @@ conflict. Nearby rotating backups are not an independent backup.
 | ZIP interoperability | WinZip AE-2: PBKDF2-HMAC-SHA1, AES-256-CTR, truncated HMAC-SHA1, plus per-attachment `SHA-256` plaintext digests inside `vordr.json` |
 | Passphrase generation | Unbiased 16-bit draws across an embedded `2,048`-word list (`11` bits/word, `6..24` words) |
 | Randomness | `BCryptGenRandom`, supplemented by `RDSEED` (x64) or ARMv8.5 `RNDRRS` (ARM64 when all online cores advertise `FEAT_RNG`) across 8-byte lanes and `1..7`-byte tails |
-| TPM convenience (Modes 1–3) | Non-exportable RSA-2048 OAEP (SHA-256, `NCRYPT_ALLOW_DECRYPT_FLAG`) wrapping a 64-byte context-bound payload `secret32 \|\| SHA-256(secret32 \|\| label32)` (`label32 = SHA-256("Vordr-TPM-v2" \|\| vault_salt \|\| LE32(mode))`) in Microsoft Platform Crypto Provider, plus `S0`/`S1` pre-commit state-key rotation + `Argon2id` (`64 MiB`, `t=2`) in `TPM + PIN` (`Mode 2`) and Windows Hello FIDO2 `PRF` (`hmac-secret` via `webauthn.dll`, `WHLO` v1) dual-key wrapping in `TPM + Hello` (`Mode 3`) |
+| TPM convenience (Modes 1–3) | Non-exportable RSA-OAEP (SHA-256, `NCRYPT_ALLOW_DECRYPT_FLAG`) wrapping a 64-byte context-bound payload `secret32 \|\| SHA-256(secret32 \|\| label32)` (`label32 = SHA-256("Vordr-TPM-v2" \|\| vault_salt \|\| LE32(mode))`) in Microsoft Platform Crypto Provider, plus `S0`/`S1` pre-commit state-key rotation + `Argon2id` (`64 MiB`, `t=2`) in `TPM + PIN` (`Mode 2`) and Windows Hello FIDO2 `PRF` (`hmac-secret` via `webauthn.dll`, `WHLO` v1) dual-key wrapping in `TPM + Hello` (`Mode 3`) |
 
 These are in-repository implementations of published primitives (AES-NI/PCLMULQDQ/SHA-NI/SSE2/AVX2
 on x64; ARMv8 Cryptography Extensions `AESE`/`AESMC`/`PMULL`/`SHA256*`/`SHA1*` and NEON
@@ -116,10 +116,21 @@ stdlib and published NIST/RFC vectors (`tests/verify_crypto.py`, `tests/verify_v
 construction rather than BLAKE2's parameter-block keyed mode; see
 [the exact format](formats.md#file-authentication-trailer).
 
-TPM key creation requests RSA-2048 (`NCRYPT_OVERWRITE_KEY_FLAG`) restricted to decryption
-only (`NCRYPT_ALLOW_DECRYPT_FLAG`, non-exportable), existing persistent keys are checked
-via `NCryptGetProperty("Length")` so keys shorter than 2048 bits are rejected, and
-unenrollment, revocation, or `vault_tpm_remember` write failure deletes persistent provider
+The Microsoft Platform Crypto Provider gets a request for a non-exportable,
+decryption-only RSA key (`NCRYPT_ALLOW_DECRYPT_FLAG`) at 4096 bits. When the
+provider reports an unsupported size, enrollment retries at 3072 and finally
+2048 bits. Vordr checks the OAEP ciphertext length against the requested size
+and warns users about RSA-2048. PIN slot rotation retains the enrolled size.
+The [registry format](formats.md#tpm-unlock-registry-envelopes) records the size.
+On open, Vordr checks the saved size against `TpmMinRsaBits` and compares it
+with the provider's `Length` property. Policy refusal precedes PIN rotation.
+New Hello credentials request ES384, ES512 and RS256 in order, adding ES256
+only when `HelloBlockP256 = 0`. Vordr reads the canonical COSE credential key
+from the attested data and checks the algorithm, curve or RSA modulus size,
+credential ID and user verification flags. The v3 Hello header authenticates
+the signing profile as GCM associated data. Older Hello records have no profile
+and require both the 2048-bit minimum and `HelloBlockP256` below 2.
+Unenrollment, revocation, or `vault_tpm_remember` write failure deletes persistent provider
 keys (`Vordr-<KCV>`, `-S0`, `-S1`) via `NCryptDeleteKey`. Because Windows `PCPKSP.dll`
 silently ignores `BCRYPT_OAEP_PADDING_INFO.pbLabel` on hardware TPM keys, Vordr enforces
 cryptographic vault-and-mode binding inside the sealed plaintext itself: `tpm_seal`

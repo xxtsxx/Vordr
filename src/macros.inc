@@ -144,12 +144,22 @@ PIN_BADUTF8         equ 3          ; malformed UTF-8 sequence
 TPM_MODE_OFF        equ 0          ; disabled (always prompt for master password)
 TPM_MODE_ALONE      equ 1          ; silent machine-bound TPM unseal
 TPM_MODE_PIN        equ 2          ; TPM + PIN (Argon2id PIN + pre-commit S0/S1 rotating PCP keys)
-TPM_MODE_HELLO      equ 3          ; TPM + Windows Hello (PCP + Passport KSP dual-key)
+TPM_MODE_HELLO      equ 3          ; TPM + Windows Hello (PCP + WebAuthn PRF)
 TPM_PIN_TRIES_DEF   equ 3          ; default failed-PIN revocation threshold
 TPM_PIN_TRIES_MAX   equ 20         ; maximum configurable failed-PIN threshold
-TPM_BLOB_CAP        equ 1024       ; max serialized HKCU\..\TPM-Unlock envelope bytes
+TPM_RSA_MIN         equ 256        ; RSA-2048 ciphertext bytes
+TPM_RSA_MID         equ 384        ; RSA-3072
+TPM_RSA_MAX         equ 512        ; RSA-4096
+TPM_STATE_CAP       equ 640        ; 124 + 512, rounded up for alignment
+TPM_BLOB_CAP        equ 1192       ; largest envelope: PIN, 168 + 2 * 512
 TPM_ENV_MAGIC       equ 4D505456h  ; "VTPM" little-endian versioned envelope magic
-TPM_ENV_VER         equ 1          ; envelope wire version
+TPM_ENV_VER         equ 1          ; original RSA-2048 format
+TPM_ENV_WIDE        equ 2          ; header +8 holds 384 or 512 (ciphertext bytes)
+TPM_ENV_HELLO_KEY   equ 3          ; Hello only: u16 RSA bytes + u16 signing profile
+HELLO_COMPAT        equ 0          ; permit P-256 as last choice
+HELLO_NEW           equ 1          ; exclude P-256 on enrollment
+HELLO_STRICT        equ 2          ; also reject P-256 / unknown on unlock
+TPM_ERR_POLICY      equ 0A0010001h ; Vordr policy prevented enrollment or unlock
 ; C9 - periodic master-password reminder under TPM Unlock.
 ; A REMINDER ONLY: nothing is ever withheld and TPM enrolment is never revoked.  Locking
 ; someone out of their own vault is the worst possible response to the very situation

@@ -32,11 +32,14 @@ extern ct_memcmp:proc
 extern rng_fill:proc
 extern tpm_available:proc               ; M2: TPM machine-secret binding (tpm.asm)
 extern tpm_seal:proc
+extern tpm_seal_size:proc
 extern tpm_unseal:proc
 extern tpm_delete:proc
 extern tpm_hello_seal:proc
 extern tpm_hello_unseal:proc
 extern tpm_hello_delete:proc
+extern tpm_hello_allowed:proc
+extern g_tpm_min_bits:dword
 externdef g_tpm_reqhello:dword
 ifdef PROBE_IO
 extern GetTempPathW:proc
@@ -438,7 +441,7 @@ align 8
 g_tpm_blob      db TPM_BLOB_CAP dup (?)
 g_tpm_oldblob   db TPM_BLOB_CAP dup (?)
 public g_tpm_state, g_tpm_sec, g_tpm_dk, g_tpm_cand, g_tpm_pin_u8
-g_tpm_state     db 384 dup (?)      ; InnerState (380 bytes used, padded to 384)
+g_tpm_state     db TPM_STATE_CAP dup (?)
 g_tpm_sec       db 64 dup (?)       ; tpm_secret[32] || second_half[32]
 g_tpm_dk        db 64 dup (?)       ; Argon2id(PIN) 64-byte output
 g_tpm_cand      db 32 dup (?)       ; transient 32-byte key scratch (state_key / wrap_key)
@@ -609,7 +612,7 @@ kn_lo_s:
     ret
 tpm_kn_build endp
 
-; --- Mode 2 (TPM + PIN) InnerState byte offsets (380 bytes total) -------------
+; --- Mode 2 (TPM + PIN) InnerState byte offsets (124 + RSA width) -------------
 ST_GEN          equ 0
 ST_FAILS        equ 8
 ST_MAXFAILS     equ 12
@@ -617,11 +620,12 @@ ST_LASTFT       equ 16
 ST_SALT         equ 24
 ST_TLEN         equ 56
 ST_CTTPM        equ 60
-ST_VKIV         equ 316
-ST_VKCT         equ 328
-ST_VKTAG        equ 360
-ST_SIZE         equ 380
-TPM_PIN_BLOB_SZ equ 680
+; Offsets below are relative to g_tpm_state + RSA ciphertext width.
+ST_VKIV         equ 60
+ST_VKCT         equ 72
+ST_VKTAG        equ 104
+ST_BASE         equ 124
+PIN_BASE        equ 168             ; header + IV + ST_BASE + tag, plus two RSA blobs
 
 ; tpm_kn_slot_build(ecx = slot 0|1) - build L"Vordr-<16hex>-S0" / L"-S1" in g_tpm_kn_s.
 tpm_kn_slot_build proc frame
@@ -655,7 +659,7 @@ tpm_kn_slot_build endp
 tpm_wipe_scratch proc frame
     FRAME_PROLOG 32
     lea     rcx, [g_tpm_state]
-    mov     edx, 384
+    mov     edx, TPM_STATE_CAP
     call    secure_zero
     lea     rcx, [g_tpm_sec]
     mov     edx, 64
@@ -700,37 +704,17 @@ tpm_del_slots_silent endp
 ; tpm_stash_prev_hello() -> eax = ct_hello_len (>0) if g_cfg_in currently has a
 ;   Mode 3 (WHLO) envelope in HKCU\..\TPM-Unlock (copied into g_tpm_oldblob), else 0.
 tpm_stash_prev_hello proc frame
-    FRAME_PROLOG 32
-    mov     rcx, qword ptr [g_cfg_in]
-    test    rcx, rcx
-    jz      tsph_no
-    lea     rdx, [g_tpm_oldblob]
-    mov     r8d, TPM_BLOB_CAP
-    call    reg_tpm_get
-    cmp     eax, 84
-    jb      tsph_no
-    cmp     eax, TPM_BLOB_CAP
-    ja      tsph_no
-    lea     r10, [g_tpm_oldblob]
-    cmp     dword ptr [r10+0], TPM_ENV_MAGIC
+    FRAME_PROLOG 48
+    call    vault_tpm_mode_get
+    cmp     eax, TPM_MODE_HELLO
     jne     tsph_no
-    cmp     word ptr [r10+4], TPM_ENV_VER
-    jne     tsph_no
-    cmp     byte ptr [r10+6], TPM_MODE_HELLO
-    jne     tsph_no
-    cmp     dword ptr [r10+12], eax
-    jne     tsph_no
-    cmp     word ptr [r10+16], 256
-    jne     tsph_no
-    movzx   ecx, word ptr [r10+18]
-    cmp     ecx, 65
-    jb      tsph_no
-    cmp     ecx, 512
-    ja      tsph_no
-    lea     edx, [rcx + 276 + 60]
-    cmp     edx, eax
-    jne     tsph_no
-    mov     eax, ecx
+    lea     rax, [g_tpm_blob + 20]
+    add     rdx, rax
+    movzx   r8d, word ptr [g_tpm_blob + 18]
+    mov     dword ptr [rbp-16], r8d
+    lea     rcx, [g_tpm_oldblob]
+    call    copy_bytes
+    mov     eax, dword ptr [rbp-16]
     FRAME_EPILOG
     ret
 tsph_no:
@@ -745,7 +729,7 @@ tpm_del_stashed_hello proc frame
     test    ecx, ecx
     jz      tdsh_ret
     mov     edx, ecx
-    lea     rcx, [g_tpm_oldblob + 276]
+    lea     rcx, [g_tpm_oldblob]
     call    tpm_hello_delete
 tdsh_ret:
     FRAME_EPILOG
@@ -842,9 +826,9 @@ tba_h2:
 tpm_build_aad endp
 
 ; tpm_pin_seal_state(ecx = slot 0|1) -> eax = 1 ok / 0 fail.
-;   Creates fresh RSA-2048 key in Vordr-<KCV>-S{slot}, seals random state_key[32],
-;   AES-256-GCM-encrypts g_tpm_state[380] with AAD = OuterHdr[16] || InvHdr[68],
-;   and commits the 680-byte envelope to HKCU\..\TPM-Unlock.
+;   Creates a fresh key at the enrolled RSA size in Vordr-<KCV>-S{slot}, seals random state_key[32],
+;   AES-256-GCM-encrypts g_tpm_state with AAD = OuterHdr[16] || InvHdr[68],
+;   and commits the PIN envelope to HKCU\..\TPM-Unlock.
 tpm_pin_seal_state proc frame
     FRAME_PROLOG 48
     and     ecx, 1
@@ -857,7 +841,9 @@ tpm_pin_seal_state proc frame
     call    rng_fill
     test    eax, eax
     jz      tpss_fail
-    lea     rcx, [g_tpm_blob + 272]             ; outer_iv[12]
+    lea     rcx, [g_tpm_blob + 16]
+    movzx   eax, word ptr [g_tpm_state + ST_TLEN]
+    add     rcx, rax                            ; outer_iv[12]
     mov     edx, 12
     call    rng_fill
     test    eax, eax
@@ -867,34 +853,36 @@ tpm_pin_seal_state proc frame
     lea     rcx, [g_tpm_kn_s]
     lea     rdx, [g_tpm_cand]
     lea     r8, [g_tpm_blob + 16]
-    mov     r9d, 256
-    call    tpm_seal
-    cmp     eax, 256
+    movzx   r9d, word ptr [g_tpm_state + ST_TLEN]
+    call    tpm_seal_size
+    movzx   ecx, word ptr [g_tpm_state + ST_TLEN]
+    cmp     eax, ecx
     jne     tpss_fail
-    lea     r10, [g_tpm_blob]
-    mov     dword ptr [r10+0],  TPM_ENV_MAGIC
-    mov     word ptr  [r10+4],  TPM_ENV_VER
-    mov     byte ptr  [r10+6],  TPM_MODE_PIN
+    lea     r8d, [rcx*2+PIN_BASE]
+    mov     edx, TPM_MODE_PIN
+    call    tpm_write_header
     mov     eax, dword ptr [rbp-24]
-    mov     byte ptr  [r10+7],  al
-    mov     dword ptr [r10+8],  0
-    mov     dword ptr [r10+12], TPM_PIN_BLOB_SZ
+    mov     byte ptr [g_tpm_blob + 7], al
     mov     ecx, 16
     call    tpm_build_aad
     lea     r10, [g_greq]
     lea     rax, [g_tpm_cand]
     mov     qword ptr [r10].GCMREQ.key, rax
-    lea     rax, [g_tpm_blob + 272]
+    movzx   edx, word ptr [g_tpm_state + ST_TLEN]
+    lea     r11, [g_tpm_blob]
+    add     r11, rdx
+    lea     rax, [r11+16]
     mov     qword ptr [r10].GCMREQ.iv, rax
     lea     rax, [g_tpm_aad]
     mov     qword ptr [r10].GCMREQ.aad, rax
     mov     qword ptr [r10].GCMREQ.aadlen, 16 + VH_INV_AAD
     lea     rax, [g_tpm_state]
     mov     qword ptr [r10].GCMREQ.inp, rax
-    mov     qword ptr [r10].GCMREQ.inlen, ST_SIZE
-    lea     rax, [g_tpm_blob + 284]
+    lea     eax, [rdx+ST_BASE]
+    mov     qword ptr [r10].GCMREQ.inlen, rax
+    lea     rax, [r11+28]
     mov     qword ptr [r10].GCMREQ.outp, rax
-    lea     rax, [g_tpm_blob + 664]
+    lea     rax, [r11+rdx+28+ST_BASE]
     mov     qword ptr [r10].GCMREQ.tag, rax
     lea     rcx, [g_greq]
     call    gcm_seal
@@ -903,7 +891,7 @@ tpm_pin_seal_state proc frame
     call    secure_zero
     mov     rcx, qword ptr [g_cfg_in]
     lea     rdx, [g_tpm_blob]
-    mov     r8d, TPM_PIN_BLOB_SZ
+    mov     r8d, dword ptr [g_tpm_blob + 12]
     call    reg_tpm_set
     test    eax, eax
     jz      tpss_delslot
@@ -927,7 +915,24 @@ tpss_fail:
 tpm_pin_seal_state endp
 
 ; ===========================================================================
-; vault_tpm_mode_get() -> eax = 0 (none/invalid) or TPM_MODE_ALONE..TPM_MODE_HELLO (1..3).
+; tpm_write_header(ecx = RSA bytes, edx = mode, r8d = total bytes).
+; Keep the original wire format when using RSA-2048, including on PIN rotation.
+tpm_write_header proc
+    lea     r10, [g_tpm_blob]
+    mov     dword ptr [r10], TPM_ENV_MAGIC
+    mov     word ptr [r10+4], TPM_ENV_VER
+    mov     byte ptr [r10+6], dl
+    mov     byte ptr [r10+7], 0
+    mov     dword ptr [r10+8], 0
+    mov     dword ptr [r10+12], r8d
+    cmp     ecx, TPM_RSA_MIN
+    je      @F
+    mov     word ptr [r10+4], TPM_ENV_WIDE
+    mov     dword ptr [r10+8], ecx
+@@: ret
+tpm_write_header endp
+
+; vault_tpm_mode_get() -> eax = mode (0 if invalid), edx = RSA bytes.
 ;   Inspects HKCU\..\TPM-Unlock for g_cfg_in (keyed by path, works pre-header).
 ; ===========================================================================
 public vault_tpm_mode_get
@@ -939,56 +944,148 @@ vault_tpm_mode_get proc frame
     lea     rdx, [g_tpm_blob]
     mov     r8d, TPM_BLOB_CAP
     call    reg_tpm_get
-    test    eax, eax
-    jz      vtmg_no
-    cmp     eax, 16
-    jb      vtmg_no
-    lea     r10, [g_tpm_blob]
-    cmp     dword ptr [r10+0], TPM_ENV_MAGIC
-    jne     vtmg_legacy
-    cmp     word ptr [r10+4], TPM_ENV_VER
-    jne     vtmg_no
-    cmp     dword ptr [r10+12], eax
-    jne     vtmg_no
-    movzx   ecx, byte ptr [r10+6]
-    cmp     ecx, TPM_MODE_ALONE
-    je      vtmg_m1
-    cmp     ecx, TPM_MODE_PIN
-    je      vtmg_m2
-    cmp     ecx, TPM_MODE_HELLO
-    je      vtmg_m3
-    jmp     vtmg_no
-vtmg_m1:
-    cmp     eax, 272
-    jne     vtmg_no
-    mov     eax, TPM_MODE_ALONE
-    FRAME_EPILOG
-    ret
-vtmg_m2:
-    cmp     eax, TPM_PIN_BLOB_SZ
-    jne     vtmg_no
-    mov     eax, TPM_MODE_PIN
-    FRAME_EPILOG
-    ret
-vtmg_m3:
-    cmp     eax, 84
-    jb      vtmg_no
-    cmp     eax, TPM_BLOB_CAP
-    ja      vtmg_no
-    mov     eax, TPM_MODE_HELLO
-    FRAME_EPILOG
-    ret
-vtmg_legacy:
-    cmp     eax, 256                            ; legacy v0.2.3 raw RSA-2048 OAEP blob
-    jne     vtmg_no
-    mov     eax, TPM_MODE_ALONE
+    mov     ecx, eax
+    call    tpm_parse_header
     FRAME_EPILOG
     ret
 vtmg_no:
-    mov     eax, TPM_MODE_OFF
+    xor     eax, eax
+    xor     edx, edx
     FRAME_EPILOG
     ret
 vault_tpm_mode_get endp
+
+; Check the complete layout before using any variable offsets. ecx = bytes read.
+tpm_parse_header proc
+    cmp     ecx, 16
+    jb      tph_no
+    cmp     ecx, TPM_BLOB_CAP
+    ja      tph_no
+    lea     r10, [g_tpm_blob]
+    mov     edx, TPM_RSA_MIN
+    cmp     dword ptr [r10], TPM_ENV_MAGIC
+    jne     tph_legacy
+    cmp     dword ptr [r10+12], ecx
+    jne     tph_no
+    cmp     word ptr [r10+4], TPM_ENV_VER
+    jne     tph_wide
+    cmp     dword ptr [r10+8], 0
+    jne     tph_no
+    jmp     tph_mode
+tph_wide:
+    cmp     word ptr [r10+4], TPM_ENV_HELLO_KEY
+    jne     tph_v2
+    cmp     byte ptr [r10+6], TPM_MODE_HELLO
+    jne     tph_no
+    movzx   edx, word ptr [r10+8]
+    cmp     edx, TPM_RSA_MIN
+    je      @F
+    cmp     edx, TPM_RSA_MID
+    je      @F
+    cmp     edx, TPM_RSA_MAX
+    jne     tph_no
+@@: movzx   r8d, word ptr [r10+10]
+    cmp     r8d, 256
+    je      tph_mode
+    cmp     r8d, 384
+    je      tph_mode
+    cmp     r8d, 521
+    je      tph_mode
+    cmp     r8d, 2048
+    je      tph_mode
+    cmp     r8d, 3072
+    je      tph_mode
+    cmp     r8d, 4096
+    jne     tph_no
+    jmp     tph_mode
+tph_v2:
+    cmp     word ptr [r10+4], TPM_ENV_WIDE
+    jne     tph_no
+    mov     edx, dword ptr [r10+8]
+    cmp     edx, TPM_RSA_MAX
+    je      tph_mode
+    cmp     edx, TPM_RSA_MID
+    jne     tph_no
+tph_mode:
+    movzx   eax, byte ptr [r10+6]
+    cmp     eax, TPM_MODE_PIN
+    je      tph_pin
+    cmp     byte ptr [r10+7], 0
+    jne     tph_no
+    lea     r9d, [rdx+16]
+    cmp     eax, TPM_MODE_ALONE
+    je      tph_check
+    cmp     eax, TPM_MODE_HELLO
+    jne     tph_no
+    cmp     ecx, 20
+    jb      tph_no
+    cmp     word ptr [r10+16], dx
+    jne     tph_no
+    movzx   r8d, word ptr [r10+18]
+    cmp     r8d, 65
+    jb      tph_no
+    cmp     r8d, 512
+    ja      tph_no
+    lea     r9d, [rdx+r8+80]
+    jmp     tph_check
+tph_pin:
+    cmp     byte ptr [r10+7], 1
+    ja      tph_no
+    lea     r9d, [rdx*2+PIN_BASE]
+tph_check:
+    cmp     r9d, ecx
+    jne     tph_no
+    ret
+tph_legacy:
+    cmp     ecx, TPM_RSA_MIN                   ; raw RSA-2048 before VTPM
+    jne     tph_no
+    mov     eax, TPM_MODE_ALONE
+    ret
+tph_no:
+    xor     eax, eax
+    xor     edx, edx
+    ret
+tpm_parse_header endp
+
+; Read only after vault_tpm_mode_get has identified a Hello record.
+public vault_hello_profile
+vault_hello_profile proc
+    xor     eax, eax
+    cmp     word ptr [g_tpm_blob+4], TPM_ENV_HELLO_KEY
+    jne     @F
+    movzx   eax, word ptr [g_tpm_blob+10]
+@@: ret
+vault_hello_profile endp
+
+; Inspect without changing the record. -1 means a policy mismatch, not a
+; failed PIN attempt. The raw reader remains available for explicit removal.
+public vault_tpm_allowed
+vault_tpm_allowed proc frame
+    FRAME_PROLOG 48
+    call    vault_tpm_mode_get
+    test    eax, eax
+    jz      vta_done
+    lea     ecx, [rdx*8]
+    cmp     ecx, dword ptr [g_tpm_min_bits]
+    jb      vta_block
+    cmp     eax, TPM_MODE_HELLO
+    jne     vta_done
+    mov     dword ptr [rbp-16], edx
+    call    vault_hello_profile
+    mov     ecx, eax
+    xor     edx, edx
+    call    tpm_hello_allowed
+    mov     edx, dword ptr [rbp-16]
+    test    eax, eax
+    jz      vta_block
+    mov     eax, TPM_MODE_HELLO
+    jmp     vta_done
+vta_block:
+    mov     eax, -1
+vta_done:
+    FRAME_EPILOG
+    ret
+vault_tpm_allowed endp
 
 ; ===========================================================================
 ; vk_derive_tpm_alone() - Mode 1 unseal (accepts VTPM Mode 1 or legacy 256B ONLY).
@@ -996,42 +1093,16 @@ vault_tpm_mode_get endp
 vk_derive_tpm_alone proc frame
     FRAME_PROLOG 48
     call    tpm_kn_build
-    mov     rcx, qword ptr [g_cfg_in]
-    lea     rdx, [g_tpm_blob]
-    mov     r8d, TPM_BLOB_CAP
-    call    reg_tpm_get
-    test    eax, eax
-    jz      vdta_no
-    lea     r10, [g_tpm_blob]
-    cmp     eax, 272
-    jne     vdta_chk_leg
-    cmp     dword ptr [r10+0], TPM_ENV_MAGIC
+    call    vault_tpm_allowed
+    cmp     eax, TPM_MODE_ALONE
     jne     vdta_no
-    cmp     word ptr [r10+4], TPM_ENV_VER
-    jne     vdta_no
-    cmp     byte ptr [r10+6], TPM_MODE_ALONE
-    jne     vdta_no
-    cmp     dword ptr [r10+12], 272
-    jne     vdta_no
-    lea     rcx, [g_tpm_kn]
-    lea     rdx, [g_tpm_blob + 16]
-    mov     r8d, 256
-    lea     r9, [g_vkey]
-    call    tpm_unseal
-    test    eax, eax
-    jz      vdta_no
-    xor     eax, eax
-    FRAME_EPILOG
-    ret
-vdta_chk_leg:
-    cmp     eax, 256
-    jne     vdta_no
-    cmp     dword ptr [r10+0], TPM_ENV_MAGIC
-    je      vdta_no
+    mov     r8d, edx
     lea     rcx, [g_tpm_kn]
     lea     rdx, [g_tpm_blob]
-    mov     r8d, 256
-    lea     r9, [g_vkey]
+    cmp     dword ptr [rdx], TPM_ENV_MAGIC
+    jne     @F
+    add     rdx, 16
+@@: lea     r9, [g_vkey]
     call    tpm_unseal
     test    eax, eax
     jz      vdta_no
@@ -1057,26 +1128,13 @@ vk_derive_tpm_pin proc frame
     mov     dword ptr [g_tpm_reqhello], 0
     mov     dword ptr [g_tpm_pin_rem], 0
     call    tpm_kn_build
-    mov     rcx, qword ptr [g_cfg_in]
-    lea     rdx, [g_tpm_blob]
-    mov     r8d, TPM_BLOB_CAP
-    call    reg_tpm_get
-    cmp     eax, TPM_PIN_BLOB_SZ
+    call    vault_tpm_allowed
+    cmp     eax, -1
+    je      vdtp_failclosed
+    cmp     eax, TPM_MODE_PIN
     jne     vdtp_revoke
-    lea     r10, [g_tpm_blob]
-    cmp     dword ptr [r10+0], TPM_ENV_MAGIC
-    jne     vdtp_revoke
-    cmp     word ptr [r10+4], TPM_ENV_VER
-    jne     vdtp_revoke
-    cmp     byte ptr [r10+6], TPM_MODE_PIN
-    jne     vdtp_revoke
-    movzx   ecx, byte ptr [r10+7]               ; slot in {0, 1}
-    cmp     ecx, 1
-    ja      vdtp_revoke
-    cmp     dword ptr [r10+8], 0
-    jne     vdtp_revoke
-    cmp     dword ptr [r10+12], TPM_PIN_BLOB_SZ
-    jne     vdtp_revoke
+    mov     dword ptr [rbp-36], edx
+    movzx   ecx, byte ptr [g_tpm_blob + 7]
     mov     dword ptr [rbp-20], ecx             ; cur_slot
     xor     ecx, 1
     mov     dword ptr [rbp-24], ecx             ; next_slot
@@ -1086,29 +1144,33 @@ vk_derive_tpm_pin proc frame
     call    tpm_kn_slot_build
     lea     rcx, [g_tpm_kn_s]
     lea     rdx, [g_tpm_blob + 16]
-    mov     r8d, 256
+    mov     r8d, dword ptr [rbp-36]
     lea     r9, [g_tpm_cand]
     call    tpm_unseal
     cmp     eax, 1
     jne     vdtp_revoke                         ; replayed old HKCU snapshot -> S{cur_slot} gone/rotated!
 
-    ; 2) Authenticate + decrypt InnerState[380]
+    ; 2) Authenticate + decrypt InnerState
     mov     ecx, 16
     call    tpm_build_aad
     lea     r10, [g_greq]
     lea     rax, [g_tpm_cand]
     mov     qword ptr [r10].GCMREQ.key, rax
-    lea     rax, [g_tpm_blob + 272]
+    mov     edx, dword ptr [rbp-36]
+    lea     r11, [g_tpm_blob]
+    add     r11, rdx
+    lea     rax, [r11+16]
     mov     qword ptr [r10].GCMREQ.iv, rax
     lea     rax, [g_tpm_aad]
     mov     qword ptr [r10].GCMREQ.aad, rax
     mov     qword ptr [r10].GCMREQ.aadlen, 16 + VH_INV_AAD
-    lea     rax, [g_tpm_blob + 284]
+    lea     rax, [r11+28]
     mov     qword ptr [r10].GCMREQ.inp, rax
-    mov     qword ptr [r10].GCMREQ.inlen, ST_SIZE
+    lea     eax, [rdx+ST_BASE]
+    mov     qword ptr [r10].GCMREQ.inlen, rax
     lea     rax, [g_tpm_state]
     mov     qword ptr [r10].GCMREQ.outp, rax
-    lea     rax, [g_tpm_blob + 664]
+    lea     rax, [r11+rdx+28+ST_BASE]
     mov     qword ptr [r10].GCMREQ.tag, rax
     lea     rcx, [g_greq]
     call    gcm_open
@@ -1122,7 +1184,8 @@ vk_derive_tpm_pin proc frame
     ; 3) Validate InnerState invariants + honour tightened policy ceiling
     cmp     qword ptr [g_tpm_state + ST_GEN], 1
     jb      vdtp_revoke
-    cmp     word ptr [g_tpm_state + ST_TLEN], 256
+    mov     eax, dword ptr [rbp-36]
+    cmp     word ptr [g_tpm_state + ST_TLEN], ax
     jne     vdtp_revoke
     mov     eax, dword ptr [g_tpm_state + ST_MAXFAILS]
     cmp     eax, 1
@@ -1166,7 +1229,7 @@ vk_derive_tpm_pin proc frame
     call    tpm_kn_build
     lea     rcx, [g_tpm_kn]
     lea     rdx, [g_tpm_state + ST_CTTPM]
-    mov     r8d, 256
+    mov     r8d, dword ptr [rbp-36]
     lea     r9, [g_tpm_sec]
     call    tpm_unseal
     cmp     eax, 1
@@ -1190,17 +1253,20 @@ vdtp_cpw:
     lea     r10, [g_greq]
     lea     rax, [g_tpm_cand]
     mov     qword ptr [r10].GCMREQ.key, rax
-    lea     rax, [g_tpm_state + ST_VKIV]
+    lea     r11, [g_tpm_state]
+    movzx   eax, word ptr [r11+ST_TLEN]
+    add     r11, rax
+    lea     rax, [r11 + ST_VKIV]
     mov     qword ptr [r10].GCMREQ.iv, rax
     lea     rax, [g_tpm_aad]
     mov     qword ptr [r10].GCMREQ.aad, rax
     mov     qword ptr [r10].GCMREQ.aadlen, VH_INV_AAD
-    lea     rax, [g_tpm_state + ST_VKCT]
+    lea     rax, [r11 + ST_VKCT]
     mov     qword ptr [r10].GCMREQ.inp, rax
     mov     qword ptr [r10].GCMREQ.inlen, 32
     lea     rax, [g_vkey]
     mov     qword ptr [r10].GCMREQ.outp, rax
-    lea     rax, [g_tpm_state + ST_VKTAG]
+    lea     rax, [r11 + ST_VKTAG]
     mov     qword ptr [r10].GCMREQ.tag, rax
     lea     rcx, [g_greq]
     call    gcm_open
@@ -1276,48 +1342,21 @@ vk_derive_tpm_pin endp
 ; ===========================================================================
 vk_derive_tpm_hello proc frame
     FRAME_PROLOG 48
-    ; [rbp-16]=saved reqhello [rbp-20]=blob_len [rbp-24]=ct_hello_len [rbp-32]=tail_ptr
+    ; [rbp-16]=saved reqhello [rbp-20]=RSA width [rbp-32]=tail_ptr
     mov     eax, dword ptr [g_tpm_reqhello]
     mov     dword ptr [rbp-16], eax
     mov     dword ptr [g_tpm_reqhello], 0
     call    tpm_kn_build
-    mov     rcx, qword ptr [g_cfg_in]
-    lea     rdx, [g_tpm_blob]
-    mov     r8d, TPM_BLOB_CAP
-    call    reg_tpm_get
-    cmp     eax, 84
-    jb      vdth_fail
-    cmp     eax, TPM_BLOB_CAP
-    ja      vdth_fail
-    mov     dword ptr [rbp-20], eax
-    lea     r10, [g_tpm_blob]
-    cmp     dword ptr [r10+0], TPM_ENV_MAGIC
+    call    vault_tpm_allowed
+    cmp     eax, TPM_MODE_HELLO
     jne     vdth_fail
-    cmp     word ptr [r10+4], TPM_ENV_VER
-    jne     vdth_fail
-    cmp     byte ptr [r10+6], TPM_MODE_HELLO
-    jne     vdth_fail
-    cmp     dword ptr [r10+12], eax
-    jne     vdth_fail
-    cmp     word ptr [r10+16], 256              ; ct_tpm_len == 256
-    jne     vdth_fail
-    movzx   ecx, word ptr [r10+18]              ; ct_hello_len in [64, 512]
-    cmp     ecx, 64
-    jb      vdth_fail
-    cmp     ecx, 512
-    ja      vdth_fail
-    mov     dword ptr [rbp-24], ecx
-    lea     edx, [rcx + 276 + 60]
-    cmp     edx, eax
-    jne     vdth_fail
-    lea     rax, [g_tpm_blob + 276]
-    add     rax, rcx
-    mov     qword ptr [rbp-32], rax             ; tail = vkey_iv[12] || vkey_ct[32] || vkey_tag[16]
-
-    ; 1) A3-25: Live Windows Hello unseal FIRST (Face / Fingerprint / Hello PIN) -> g_tpm_sec[32..63]
-    ;    so tpm_secret is never decrypted in RAM during the up-to-60s Hello prompt.
-    lea     rcx, [g_tpm_blob + 276]
-    mov     edx, dword ptr [rbp-24]
+    mov     dword ptr [rbp-20], edx
+    ; Prompt first, keeping the TPM secret out of RAM until Hello succeeds.
+    lea     rcx, [g_tpm_blob + 20]
+    add     rcx, rdx
+    movzx   edx, word ptr [g_tpm_blob + 18]
+    lea     rax, [rcx+rdx]
+    mov     qword ptr [rbp-32], rax             ; IV || ciphertext || tag
     lea     r8, [g_tpm_sec + 32]
     call    tpm_hello_unseal
     cmp     eax, 1
@@ -1326,7 +1365,7 @@ vk_derive_tpm_hello proc frame
     ; 2) Silent machine-bound PCP unseal -> g_tpm_sec[0..31]
     lea     rcx, [g_tpm_kn]
     lea     rdx, [g_tpm_blob + 20]
-    mov     r8d, 256
+    mov     r8d, dword ptr [rbp-20]
     lea     r9, [g_tpm_sec]
     call    tpm_unseal
     cmp     eax, 1
@@ -1420,20 +1459,17 @@ vault_tpm_remember proc frame
     lea     rcx, [g_tpm_kn]
     lea     rdx, [g_vkey]
     lea     r8, [g_tpm_blob + 16]
-    mov     r9d, 256
+    mov     r9d, TPM_RSA_MAX
     call    tpm_seal
-    cmp     eax, 256
-    jne     vtr_fail
-    lea     r10, [g_tpm_blob]
-    mov     dword ptr [r10+0],  TPM_ENV_MAGIC
-    mov     word ptr  [r10+4],  TPM_ENV_VER
-    mov     byte ptr  [r10+6],  TPM_MODE_ALONE
-    mov     byte ptr  [r10+7],  0
-    mov     dword ptr [r10+8],  0
-    mov     dword ptr [r10+12], 272
+    test    eax, eax
+    jz      vtr_fail
+    mov     ecx, eax
+    mov     edx, TPM_MODE_ALONE
+    lea     r8d, [rax+16]
+    call    tpm_write_header
     mov     rcx, qword ptr [g_cfg_in]
     lea     rdx, [g_tpm_blob]
-    mov     r8d, 272
+    mov     r8d, dword ptr [g_tpm_blob + 12]
     call    reg_tpm_set
     test    eax, eax
     jz      vtr_reg_fail
@@ -1471,7 +1507,7 @@ vault_tpm_enroll_pin proc frame
     call    tpm_stash_prev_hello
     mov     dword ptr [rbp-20], eax
     lea     rcx, [g_tpm_state]
-    mov     edx, 384
+    mov     edx, TPM_STATE_CAP
     call    secure_zero
     lea     rcx, [g_tpm_state + ST_SALT]
     mov     edx, 32
@@ -1483,11 +1519,6 @@ vault_tpm_enroll_pin proc frame
     call    rng_fill
     test    eax, eax
     jz      vtep_fail
-    lea     rcx, [g_tpm_state + ST_VKIV]
-    mov     edx, 12
-    call    rng_fill
-    test    eax, eax
-    jz      vtep_fail
     call    tpm_pin_stretch
     test    eax, eax
     jz      vtep_fail
@@ -1495,11 +1526,17 @@ vault_tpm_enroll_pin proc frame
     lea     rcx, [g_tpm_kn]
     lea     rdx, [g_tpm_sec]
     lea     r8, [g_tpm_state + ST_CTTPM]
-    mov     r9d, 256
+    mov     r9d, TPM_RSA_MAX
     call    tpm_seal
-    cmp     eax, 256
-    jne     vtep_fail
-    mov     word ptr [g_tpm_state + ST_TLEN], 256
+    test    eax, eax
+    jz      vtep_fail
+    mov     word ptr [g_tpm_state + ST_TLEN], ax
+    lea     rcx, [g_tpm_state + ST_VKIV]
+    add     rcx, rax
+    mov     edx, 12
+    call    rng_fill
+    test    eax, eax
+    jz      vtep_delmain
     lea     r10, [g_tpm_dk + 32]
     lea     r11, [g_tpm_sec + 32]
     xor     ecx, ecx
@@ -1519,7 +1556,10 @@ vtep_cpw:
     lea     r10, [g_greq]
     lea     rax, [g_tpm_cand]
     mov     qword ptr [r10].GCMREQ.key, rax
-    lea     rax, [g_tpm_state + ST_VKIV]
+    lea     r11, [g_tpm_state]
+    movzx   eax, word ptr [r11+ST_TLEN]
+    add     r11, rax
+    lea     rax, [r11 + ST_VKIV]
     mov     qword ptr [r10].GCMREQ.iv, rax
     lea     rax, [g_tpm_aad]
     mov     qword ptr [r10].GCMREQ.aad, rax
@@ -1527,9 +1567,9 @@ vtep_cpw:
     lea     rax, [g_vkey]
     mov     qword ptr [r10].GCMREQ.inp, rax
     mov     qword ptr [r10].GCMREQ.inlen, 32
-    lea     rax, [g_tpm_state + ST_VKCT]
+    lea     rax, [r11 + ST_VKCT]
     mov     qword ptr [r10].GCMREQ.outp, rax
-    lea     rax, [g_tpm_state + ST_VKTAG]
+    lea     rax, [r11 + ST_VKTAG]
     mov     qword ptr [r10].GCMREQ.tag, rax
     lea     rcx, [g_greq]
     call    gcm_seal
@@ -1579,9 +1619,9 @@ vault_tpm_enroll_pin endp
 ; ===========================================================================
 public vault_tpm_enroll_hello
 vault_tpm_enroll_hello proc frame
-    FRAME_PROLOG 64
+    FRAME_PROLOG 80
     ; [rbp-16]=saved reqhello [rbp-20]=ct_hello_len [rbp-24]=total_len
-    ; [rbp-32]=tail_ptr       [rbp-36]=old_hello_len
+    ; [rbp-32]=tail_ptr       [rbp-36]=old_hello_len [rbp-48]=new WHLO pointer
     mov     eax, dword ptr [g_tpm_reqhello]
     mov     dword ptr [rbp-16], eax
     mov     dword ptr [g_tpm_reqhello], 0
@@ -1595,7 +1635,9 @@ vault_tpm_enroll_hello proc frame
     ; 1) Create Windows Hello FIDO2 PRF credential FIRST (so user cancel leaves
     ;    any existing Mode 1 / Mode 2 / Mode 3 enrollment untouched!)
     lea     rcx, [g_tpm_sec + 32]
-    lea     rdx, [g_tpm_blob + 276]
+    ; Stage WHLO and IV after the largest possible RSA ciphertext.
+    lea     rdx, [g_tpm_blob + 20 + TPM_RSA_MAX]
+    mov     qword ptr [rbp-48], rdx
     mov     r8d, 512
     call    tpm_hello_seal
     cmp     eax, 65
@@ -1603,12 +1645,9 @@ vault_tpm_enroll_hello proc frame
     cmp     eax, 512
     ja      vteh_fail
     mov     dword ptr [rbp-20], eax
-    lea     ecx, [rax + 276 + 60]
-    mov     dword ptr [rbp-24], ecx
-    lea     rdx, [g_tpm_blob + 276]
-    add     rdx, rax
-    mov     qword ptr [rbp-32], rdx             ; tail = vkey_iv[12] || vkey_ct[32] || vkey_tag[16]
-    mov     rcx, rdx
+    mov     dword ptr [rbp-52], edx             ; verified Hello signing profile
+    mov     rcx, qword ptr [rbp-48]
+    add     rcx, rax
     mov     edx, 12
     call    rng_fill
     test    eax, eax
@@ -1618,22 +1657,21 @@ vault_tpm_enroll_hello proc frame
     lea     rcx, [g_tpm_kn]
     lea     rdx, [g_tpm_sec]
     lea     r8, [g_tpm_blob + 20]
-    mov     r9d, 256
+    mov     r9d, TPM_RSA_MAX
     call    tpm_seal
-    cmp     eax, 256
-    jne     vteh_delnew
+    test    eax, eax
+    jz      vteh_delnew
     ; 3) Header + dual-key AES-256-GCM wrap of g_vkey
-    lea     r10, [g_tpm_blob]
-    mov     dword ptr [r10+0],  TPM_ENV_MAGIC
-    mov     word ptr  [r10+4],  TPM_ENV_VER
-    mov     byte ptr  [r10+6],  TPM_MODE_HELLO
-    mov     byte ptr  [r10+7],  0
-    mov     dword ptr [r10+8],  0
-    mov     eax, dword ptr [rbp-24]
-    mov     dword ptr [r10+12], eax
-    mov     word ptr  [r10+16], 256
-    mov     eax, dword ptr [rbp-20]
-    mov     word ptr  [r10+18], ax
+    mov     ecx, eax
+    mov     edx, dword ptr [rbp-20]
+    mov     r8d, dword ptr [rbp-52]
+    call    tpm_pack_hello
+    mov     qword ptr [rbp-48], rax
+    mov     ecx, dword ptr [rbp-20]
+    add     rax, rcx
+    mov     qword ptr [rbp-32], rax
+    mov     eax, dword ptr [g_tpm_blob + 12]
+    mov     dword ptr [rbp-24], eax
     mov     ecx, 20
     call    tpm_build_aad
     lea     rcx, [g_tpm_sec]
@@ -1677,7 +1715,7 @@ vteh_delmain:
     lea     rcx, [g_tpm_kn]
     call    tpm_delete
 vteh_delnew:
-    lea     rcx, [g_tpm_blob + 276]
+    mov     rcx, qword ptr [rbp-48]
     mov     edx, dword ptr [rbp-20]
     call    tpm_hello_delete
 vteh_fail:
@@ -1688,6 +1726,33 @@ vteh_fail:
     FRAME_EPILOG
     ret
 vault_tpm_enroll_hello endp
+
+; ecx = RSA bytes, edx = WHLO bytes, r8d = signing profile. Return WHLO pointer.
+tpm_pack_hello proc frame
+    FRAME_PROLOG 48
+    mov     dword ptr [rbp-20], r8d
+    mov     word ptr [g_tpm_blob + 16], cx
+    mov     word ptr [g_tpm_blob + 18], dx
+    lea     r8d, [rcx+rdx+80]
+    mov     edx, TPM_MODE_HELLO
+    call    tpm_write_header
+    ; These fields are included in the existing 20-byte GCM AAD prefix.
+    movzx   ecx, word ptr [g_tpm_blob + 16]
+    mov     word ptr [g_tpm_blob + 4], TPM_ENV_HELLO_KEY
+    mov     word ptr [g_tpm_blob + 8], cx
+    mov     eax, dword ptr [rbp-20]
+    mov     word ptr [g_tpm_blob + 10], ax
+    lea     rax, [g_tpm_blob + 20]
+    add     rcx, rax
+    mov     qword ptr [rbp-16], rcx
+    lea     rdx, [g_tpm_blob + 20 + TPM_RSA_MAX]
+    movzx   r8d, word ptr [g_tpm_blob + 18]
+    add     r8d, 12                             ; include the IV
+    call    copy_bytes                          ; forward copy, destination <= source
+    mov     rax, qword ptr [rbp-16]
+    FRAME_EPILOG
+    ret
+tpm_pack_hello endp
 
 ; ===========================================================================
 ; vault_tpm_forget() -> eax = 1.  Delete all TPM keys (main + S0 + S1), any
@@ -11275,7 +11340,7 @@ align 8
 vtpk_hdr_bk  db VH_TOTAL dup (?)
 vtpk_vkey_bk db 32 dup (?)
 vtpk_vkey_ex db 32 dup (?)
-vtpk_snap    db TPM_PIN_BLOB_SZ dup (?)
+vtpk_snap    db TPM_BLOB_CAP dup (?)
 vtpk_p1      dw 320 dup (?)
 vtpk_p2      dw 320 dup (?)
 .code
@@ -11380,6 +11445,8 @@ vpcd_ret:
     ret
 vtpk_clean_disk endp
 
+extern g_tpm_mock_max:dword
+extern gui_rsa_warning_kat:proc
 public vault_tpm_pin_kat
 vault_tpm_pin_kat proc frame
     FRAME_PROLOG 80
@@ -11440,6 +11507,99 @@ vtpk_seed:
     mov     r8d, KCV_LEN
     call    copy_bytes
 
+    cmp     dword ptr [g_tpm_mock_max], 0
+    je      vtpk_pin
+    ; Exercise the maximum WHLO + IV move, including overlap, without touching Hello.
+    lea     r10, [g_tpm_blob + 20 + TPM_RSA_MAX]
+    xor     ecx, ecx
+vtpk_fill:
+    mov     byte ptr [r10+rcx], cl
+    inc     ecx
+    cmp     ecx, 524
+    jb      vtpk_fill
+    mov     ecx, dword ptr [g_tpm_mock_max]
+    mov     edx, 512
+    mov     r8d, 384
+    call    tpm_pack_hello
+    xor     ecx, ecx
+vtpk_verify:
+    cmp     byte ptr [rax+rcx], cl
+    jne     vtpk_out
+    inc     ecx
+    cmp     ecx, 524
+    jb      vtpk_verify
+    mov     ecx, dword ptr [g_tpm_mock_max]
+    add     ecx, 592
+    call    tpm_parse_header
+    cmp     eax, TPM_MODE_HELLO
+    jne     vtpk_out
+    cmp     edx, dword ptr [g_tpm_mock_max]
+    jne     vtpk_out
+    call    vault_hello_profile
+    cmp     eax, 384
+    jne     vtpk_out
+    mov     word ptr [g_tpm_blob + 10], 0       ; v3 must name a known signing key
+    mov     ecx, dword ptr [g_tpm_blob + 12]
+    call    tpm_parse_header
+    test    eax, eax
+    jnz     vtpk_out
+    mov     word ptr [g_tpm_blob + 10], 384
+    inc     word ptr [g_tpm_blob + 16]          ; inconsistent embedded length
+    mov     ecx, dword ptr [g_tpm_blob + 12]
+    call    tpm_parse_header
+    test    eax, eax
+    jnz     vtpk_out
+
+    call    vault_tpm_remember
+    test    eax, eax
+    jz      vtpk_out
+    call    vault_tpm_mode_get
+    cmp     eax, TPM_MODE_ALONE
+    jne     vtpk_out
+    cmp     edx, dword ptr [g_tpm_mock_max]
+    jne     vtpk_out
+    ; Require the original v1 header at 2048, v2 with an explicit width otherwise.
+    cmp     edx, TPM_RSA_MIN
+    jne     vtpk_wide
+    cmp     word ptr [g_tpm_blob+4], TPM_ENV_VER
+    jne     vtpk_out
+    cmp     dword ptr [g_tpm_blob+8], 0
+    jne     vtpk_out
+    jmp     vtpk_warn
+vtpk_wide:
+    cmp     word ptr [g_tpm_blob+4], TPM_ENV_WIDE
+    jne     vtpk_out
+    cmp     dword ptr [g_tpm_blob+8], edx
+    jne     vtpk_out
+vtpk_warn:
+    call    gui_rsa_warning_kat
+    test    eax, eax
+    jz      vtpk_out
+    lea     rcx, [g_vkey]
+    mov     edx, 32
+    call    secure_zero
+    call    vk_derive_tpm_alone
+    test    eax, eax
+    jnz     vtpk_out
+    lea     rcx, [g_vkey]
+    lea     rdx, [vtpk_vkey_ex]
+    mov     r8d, 32
+    call    ct_memcmp
+    test    eax, eax
+    jnz     vtpk_out
+    cmp     dword ptr [g_tpm_mock_max], TPM_RSA_MIN
+    jne     vtpk_pin
+    ; A pre-VTPM record contains just the RSA-2048 ciphertext.
+    mov     rcx, qword ptr [g_cfg_in]
+    lea     rdx, [g_tpm_blob+16]
+    mov     r8d, TPM_RSA_MIN
+    call    reg_tpm_set
+    test    eax, eax
+    jz      vtpk_out
+    call    vk_derive_tpm_alone
+    test    eax, eax
+    jnz     vtpk_out
+vtpk_pin:
     ; 1) Enroll Mode 2 with PIN "739284"
     lea     rcx, [vtpk_pin_ok]
     mov     edx, 6
@@ -11451,6 +11611,20 @@ vtpk_seed:
     cmp     eax, TPM_MODE_PIN
     jne     vtpk_out
 
+    cmp     dword ptr [g_tpm_mock_max], 0
+    je      @F
+    cmp     edx, dword ptr [g_tpm_mock_max]
+    jne     vtpk_out
+    cmp     edx, TPM_RSA_MAX
+    je      @F
+    ; Raising the floor must skip PIN rotation/revocation. The subsequent
+    ; successful PIN round trip verifies the original registration survived.
+    mov     dword ptr [g_tpm_min_bits], 4096
+    call    vk_derive_tpm_pin
+    mov     dword ptr [g_tpm_min_bits], 2048
+    cmp     eax, EXIT_LOCKED
+    jne     vtpk_out
+@@:
     ; 2) Mode 1 (TPM Alone) MUST refuse a Mode 2 envelope (no policy-downgrade bypass)
     mov     dword ptr [g_use_tpm], TPM_MODE_ALONE
     call    vk_derive_tpm
@@ -11460,9 +11634,11 @@ vtpk_seed:
     ; Snapshot HKCU envelope BEFORE first unlock (S0 key #1, gen=1)
     mov     rcx, qword ptr [g_cfg_in]
     lea     rdx, [vtpk_snap]
-    mov     r8d, TPM_PIN_BLOB_SZ
+    mov     r8d, TPM_BLOB_CAP
     call    reg_tpm_get
-    cmp     eax, TPM_PIN_BLOB_SZ
+    test    eax, eax
+    jz      vtpk_out
+    cmp     eax, dword ptr [vtpk_snap+12]
     jne     vtpk_out
 
     ; 3) Unlock with valid PIN "739284" -> recovers g_vkey & rotates S0 -> S1 -> S0 (key #3)
@@ -11486,7 +11662,7 @@ vtpk_seed:
     ; 4) REPLAY ATTACK: restore old HKCU snapshot -> MUST fail closed & revoke!
     mov     rcx, qword ptr [g_cfg_in]
     lea     rdx, [vtpk_snap]
-    mov     r8d, TPM_PIN_BLOB_SZ
+    mov     r8d, dword ptr [vtpk_snap+12]
     call    reg_tpm_set
     cmp     eax, 1
     jne     vtpk_out

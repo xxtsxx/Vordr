@@ -87,6 +87,11 @@
 #define IDC_V_MTPMTRIES 288
 #define IDC_V_MBKD     289
 #define IDC_V_MBKDL    290
+#define IDC_V_MRSA     310
+#define IDC_V_MCURVE   311
+#define IDC_V_MKEYSTATE 312
+#define IDC_V_MRSAL    313
+#define IDC_V_MCURVEL  314
 #define IDC_V_TOAST    296
 #define IDC_V_MHOTKL 275
 #define IDC_V_MHOTK  276
@@ -231,6 +236,12 @@ FONT 9, "Segoe UI"
     EDITTEXT IDC_V_MPINLEN, 170, 64, 36, 11, ES_NUMBER | ES_AUTOHSCROLL | NOT WS_BORDER , 0
     LTEXT "Reject trivial PINs", IDC_V_MPINTRIVL, 44, 77, 120, 10
     PUSHBUTTON "", IDC_V_MPINTRIV, 170, 78, 20, 8, BS_OWNERDRAW | NOT WS_TABSTOP
+
+    LTEXT "Minimum RSA key size", IDC_V_MRSAL, 248, 93, 97, 10
+    PUSHBUTTON "", IDC_V_MRSA, 348, 91, 106, 14, BS_OWNERDRAW
+    LTEXT "Block P-256 in Hello", IDC_V_MCURVEL, 248, 111, 97, 10
+    PUSHBUTTON "", IDC_V_MCURVE, 348, 109, 106, 14, BS_OWNERDRAW
+    LTEXT "", IDC_V_MKEYSTATE, 248, 129, 206, 34
 
     LTEXT "TPM Unlock", IDC_V_MTPML, 30, 93, 56, 10
     PUSHBUTTON "i", IDC_V_MTPMINFO, 70, 93, 8, 8, BS_OWNERDRAW | NOT WS_TABSTOP
@@ -535,8 +546,8 @@ BEGIN
 END
 
 1 VERSIONINFO
- FILEVERSION    1,1,1,0
- PRODUCTVERSION 1,1,1,0
+ FILEVERSION    1,1,2,0
+ PRODUCTVERSION 1,1,2,0
  FILEFLAGSMASK  0x3fL
  FILEFLAGS      0x0L
  FILEOS         0x40004L            /* VOS_NT_WINDOWS32 */
@@ -549,12 +560,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "Thomas Smistad"
             VALUE "FileDescription",  "Vordr password manager https://github.com/xxtsxx/vordr"
-            VALUE "FileVersion",      "1.1.1.0"
+            VALUE "FileVersion",      "1.1.2.0"
             VALUE "InternalName",     "vordr"
             VALUE "LegalCopyright",   "Copyright (C) 2026 Thomas Smistad"
             VALUE "OriginalFilename", "vordr.exe"
             VALUE "ProductName",      "Vordr"
-            VALUE "ProductVersion",   "1.1.1.0"
+            VALUE "ProductVersion",   "1.1.2.0"
         END
     END
     BLOCK "VarFileInfo"

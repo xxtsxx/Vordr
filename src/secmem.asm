@@ -253,7 +253,7 @@ sec_regions label qword
     dq  g_totp_code_w,  16*2
     dq  g_totp_disp_w,  16*2
     dq  g_wordtmp,      32*2
-    dq  g_tpm_state,    384
+    dq  g_tpm_state,    TPM_STATE_CAP
     dq  g_tpm_sec,      64
     dq  g_tpm_dk,       64
     dq  g_tpm_cand,     32

@@ -34,11 +34,16 @@ set T_BUILD=-
 set T_SELFTEST=-
 set T_ROUNDTRIP=-
 
-set WORK=%TEMP%\vordr_runall
-if exist "%WORK%" rd /s /q "%WORK%"
-mkdir "%WORK%"
-
-taskkill /im vordr.exe /f >nul 2>nul
+rem A running build may prevent linking. Let the build fail normally and
+rem leave that instance alone.
+set "VORDR_TEST_HKCU="
+for /f %%i in ('powershell -NoProfile -Command "[guid]::NewGuid().ToString()"') do set "VORDR_TEST_HKCU=run-%%i"
+if not defined VORDR_TEST_HKCU exit /b 1
+set "WORK=%TEMP%\vordr_runall\%VORDR_TEST_HKCU%"
+mkdir "%WORK%" || exit /b 1
+set "TEMP=%WORK%"
+set "TMP=%WORK%"
+echo Test files and logs in "%WORK%"
 
 rem ---------------------------------------------------------------- redteam --
 if "%QUICK%"=="1" goto :s_build
@@ -124,7 +129,7 @@ set /a LKC=!errorlevel!
 if !LKC! equ 0 (
     for /f "tokens=*" %%l in ('findstr /c:"measured" "%WORK%\layoutkat.log"') do echo   %%l
     echo   layoutkat: dialog geometry clean - ok
-    for /f "tokens=*" %%l in ('findstr /c:"guardkat:" "%WORK%\layoutkat.log"') do echo   %%l
+    for /f "tokens=*" %%l in ('findstr /c:"guardkat:" /c:"mutations:" "%WORK%\layoutkat.log"') do echo   %%l
 ) else if !LKC! equ 57586 (
     echo   layoutkat: SKIP ^(no interactive desktop^)
 ) else (
@@ -147,8 +152,10 @@ if errorlevel 1 (
 
 if "!RT!"=="PASS" (
     bin\vordr.exe zitest "%WORK%\rt.vault" "%WORK%\rt.zip" > "%WORK%\zitest.log" 2>&1
-    set /a ZN=!errorlevel!
-    if !ZN! geq 1 if !ZN! lss 57344 (
+    set "ZN=!errorlevel!"
+    set "ZI_OK=0"
+    if !ZN! geq 1 if !ZN! lss 57344 set "ZI_OK=1"
+    if "!ZI_OK!"=="1" (
         echo   zitest: imported !ZN! entries - ok
     ) else (
         echo   zitest: FAIL ^(exit !ZN!^)
@@ -436,12 +443,8 @@ set /a T_INSTALLER=!T1!-!T0!
 rem ---------------------------------------------------------------- summary --
 :summary
 echo.
-rem Every probe-build run (the probe verbs, the GUI harness, cryptodiff's katreport)
-rem remaps HKCU under HKCU\Software\VordrGuiTest (see gui_test_hooks).  Drop that
-rem scratch tree LAST, after the final probe-build run, and keep the test instances'
-rem log with the other logs.
-reg delete "HKCU\Software\VordrGuiTest" /f >nul 2>&1
-if exist "%TEMP%\vordr_guitest.log" move /y "%TEMP%\vordr_guitest.log" "%WORK%\vordr_guitest.log" >nul
+rem Only remove this run's CLI scratch key. The GUI harness owns its own keys.
+reg delete "HKCU\Software\VordrGuiTest\%VORDR_TEST_HKCU%" /f >nul 2>&1
 echo ============ run_all summary ============
 echo   stage        result   seconds
 echo   redteam      %R_REDTEAM%     %T_REDTEAM%

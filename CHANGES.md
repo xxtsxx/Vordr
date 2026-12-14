@@ -7,6 +7,20 @@ in [docs/RELEASES.md](docs/RELEASES.md).
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-14
+
+### Changed in 1.1.2
+
+- New TPM shortcuts prefer RSA-4096, then RSA-3072, with a warning for RSA-2048. Users and administrators can set a minimum RSA size. PIN key rotation preserves the enrolled size.
+- New Windows Hello credentials exclude P-256 by default. A stricter setting also blocks existing P-256 and unclassified credentials. New Hello shortcuts record the signing key type and require Vordr 1.1.2 or later. The vault file format and master-password access are unchanged.
+- The trust and deployment guides explain the key policies, compatibility limits and post-quantum migration considerations.
+
+### Fixed in 1.1.2
+
+- Failed entry changes and Trash purges now preserve the previous vault state. Retrying a save no longer reapplies a failed Favorite, Trash or Restore action.
+- Password history keeps the newest events when space is limited. Field labels retain their correct boundaries when the editor reuses storage.
+- The test runner isolates concurrent runs and rejects invalid ZIP import counts.
+
 ## [1.1.1] - 2026-11-23
 
 ### Changed in 1.1.1

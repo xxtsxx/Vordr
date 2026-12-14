@@ -574,6 +574,12 @@ public static bool IsTopmost(IntPtr hwnd) {
     if ($setwV -ne [IntPtr]::Zero) {
         $swCo = Get-VordrClientOrigin $setwV
         $swPt = [IntPtr]([int64](((($swCo.Y + 12) -band 0xFFFF) -shl 16) -bor (($swCo.X + 12) -band 0xFFFF)))
+        $rsaBtn = Get-VordrControl -Window $setwV -Id 310
+        $curveBtn = Get-VordrControl -Window $setwV -Id 311
+        Check ((Get-VordrText $rsaBtn) -eq '2048 bits' -and (Get-VordrText $curveBtn) -eq 'New credentials') 'TPM policy defaults are visible'
+        Send-VordrCommand -Window $v -Id 310 -Sync
+        Send-VordrCommand -Window $v -Id 311 -Sync
+        Check ((Get-VordrText $rsaBtn) -eq '3072 bits' -and (Get-VordrText $curveBtn) -eq 'All credentials') 'TPM policy controls raise both requirements'
         $htSetBg = [int](Send-VordrMessage -Hwnd $setwV -Msg 0x0084 -L $swPt)           # WM_NCHITTEST on empty Settings bg
         Check ($htSetBg -eq 1) ("Settings background hit-tests as HTCLIENT so clicks land on settings_proc without bleeding through (got {0})" -f $htSetBg)
         $lblBad = 0
@@ -595,6 +601,8 @@ public static bool IsTopmost(IntPtr hwnd) {
         Send-VordrCommand -Window $v -Id 295 -Sync                                      # IDC_T_SET (close Settings)
         Start-Sleep -Milliseconds 150
         Check ((& $G 'g_menu_open') -eq 0 -and -not [VordrGui.Native]::IsWindowVisible($setwV)) 'closing Settings returns to vault view'
+        $keyPrefs = Get-ItemProperty -LiteralPath (Join-Path (Join-Path 'HKCU:\Software\VordrGuiTest' $name) 'SOFTWARE\Vordr')
+        Check ($keyPrefs.TpmMinRsaBits -eq 3072 -and $keyPrefs.HelloBlockP256 -eq 2) 'Settings persists both key policies on close'
         $gtiSetClose = [VordrT.Gti]::Info($v)
         if ($gtiSetClose.hwndActive -eq $v) {
             Check ($gtiSetClose.hwndFocus -eq $se) 'closing Settings restores focus to the search field'

@@ -231,22 +231,44 @@ For the transaction and failure flow, see [Architecture](ARCHITECTURE.md#save-an
 
 When TPM convenience unlock is enrolled, `HKCU\SOFTWARE\Vordr\TPM-Unlock` stores a
 `REG_BINARY` envelope named by the 32-character lowercase hex `SHA-256` prefix (`[:16]`)
-of the upper-cased canonical vault path (`TPM_BLOB_CAP = 1024` bytes; pre-C6 raw-path
-value names are pruned automatically). Active envelopes start with magic `VTPM`
-(`0x4D505456` LE) and `version = 1`; legacy raw RSA-OAEP blobs (`256..512` bytes, no
-`VTPM` prefix) are accepted only when the effective `TpmUnlockMode` is `1`
-(`TPM_MODE_ALONE`). If the stored envelope's `mode` differs from the effective policy
-mode or violates `blob_mode >= g_tpm_want`, Vordr skips unsealing and prompts for the
-master password.
+of the upper-cased canonical vault path. The largest envelope is 1192 bytes.
 
-- **Mode 1 — TPM Alone (`272` bytes)**:
-  `u32 "VTPM" | u16 ver=1 | u8 mode=1 | u8 rsv=0 | u32 rsv2=0 | u32 total_len=272 | byte[256] tpm_ct`
-  (`tpm_ct` seals `g_vkey[32]` concatenated with `SHA-256(g_vkey || "Vordr-TPM-v2" || vault_salt || LE32(req_hello))` under `Vordr-<KCV>`; legacy `256`-byte raw RSA-OAEP blobs without the `16`-byte `VTPM` prefix remain readable in Mode 1 only.)
-- **Mode 2 — TPM + PIN (`680` bytes outer, `380` bytes inner)**:
-  Outer header (`680` B): `u32 "VTPM" | u16 ver=1 | u8 mode=2 | u8 active_slot (0/1) | u32 rsv=0 | u32 total_len=680 | byte[256] state_tpm_ct | byte[12] state_iv | byte[380] enc_state | byte[16] state_tag`
+The v1/v2 16-byte header is `u32 "VTPM" | u16 version | u8 mode | u8 slot | u32 width | u32 total_len`.
+All lengths are in bytes. `total_len` must match the complete registry value.
+`slot` is 0 or 1 for PIN and zero for other modes. The version determines the RSA
+ciphertext size `n`.
+
+| RSA key | Version | Stored width | n | TPM only | PIN outer | PIN inner |
+| --- | --- | --- | --- | --- | --- | --- |
+| 4096 bits | 2 | 512 | 512 | 528 | 1192 | 636 |
+| 3072 bits | 2 | 384 | 384 | 400 | 936 | 508 |
+| 2048 bits | 1 | 0 | 256 | 272 | 680 | 380 |
+
+New Hello records use **v3** with the same 16-byte header size. The four bytes
+at offset 8 become `u16 n | u16 signing_profile`. Here `n` is the TPM ciphertext
+width (`256`, `384`, or `512`) even for RSA-2048. `signing_profile` identifies
+the attested WebAuthn credential key. Values `256`, `384`, and `521` identify
+ES256, ES384, and ES512 respectively. Values `2048`, `3072`, and `4096` give
+the RS256 modulus size in bits. No other values are accepted. The first 20 bytes,
+including the version, profile and both length fields, are AES-GCM associated
+data for the wrapped vault key. Readers require `ct_tpm_len == n`.
+
+A v1/v2 Hello record has no signing profile. The default policy accepts it.
+The strict P-256 setting or an RSA minimum above 2048 blocks it. The `WHLO`
+record inside the envelope retains its original format.
+
+Other version and width combinations are invalid. A legacy raw 256-byte RSA-OAEP
+blob without the `VTPM` prefix remains readable in Mode 1 only. The configured
+mode and policy floor still apply.
+
+- **Mode 1 — TPM only** uses `header | byte[n] tpm_ct`.
+  `tpm_ct` seals the vault key and its context digest under `Vordr-<KCV>`.
+- **Mode 2 — TPM + PIN** uses `168 + 2*n` bytes.
+  The outer layout is `header | byte[n] state_tpm_ct | byte[12] state_iv | byte[124+n] enc_state | byte[16] state_tag`.
   (`state_tpm_ct` seals random `state_key[32]` under rotating PCP key `Vordr-<KCV>-S{active_slot}`; `enc_state` is encrypted under `AES-256-GCM(key = state_key, AAD = outer[0..15] || inv_hdr[68])`, where `inv_hdr[68] = g_hdr[0..51] || g_hdr[64..79]` excludes the per-save mutable `VH_NONCE`.)
-  Inner plaintext (`380` B): `u64 gen | u32 fails | u32 max_tries | u64 last_ft | byte[32] pin_salt | u16 ct_len=256 | u16 rsv=0 | byte[256] main_tpm_ct | byte[12] wrap_iv | byte[32] enc_vkey | byte[16] wrap_tag`
+  Both TPM keys use the same size throughout slot rotation.
+  The inner plaintext is `u64 gen | u32 fails | u32 max_tries | u64 last_ft | byte[32] pin_salt | u16 ct_len=n | u16 rsv=0 | byte[n] main_tpm_ct | byte[12] wrap_iv | byte[32] enc_vkey | byte[16] wrap_tag | byte[4] padding`.
   (`main_tpm_ct` silently seals `tpm_secret[32]` under machine PCP key `Vordr-<KCV>`; `Argon2id(pin, pin_salt, t=2, m=65536 KiB, p=1)` yields `k_wrap[32..63]` so `wrap_key = BLAKE2b-256(tpm_secret || k_wrap)` decrypts `enc_vkey` with `AAD = inv_hdr[68]` without tripping OS-wide TPM dictionary-attack lockout.)
-- **Mode 3 — TPM + Windows Hello (`336 + ct_hello_len` bytes, `ct_hello_len` in `65..512`)**:
-  `u32 "VTPM" | u16 ver=1 | u8 mode=3 | u8 rsv=0 | u32 rsv2=0 | u32 total_len | u16 ct_tpm_len=256 | u16 ct_hello_len | byte[256] tpm_ct | byte[ct_hello_len] hello_ct | byte[12] gcm_iv | byte[32] enc_vkey | byte[16] gcm_tag`
-  (`tpm_ct` seals `tpm_secret[32]` under PCP `Vordr-<KCV>`; `hello_ct` is a `WHLO` v1 envelope (`u32 "WHLO" | u16 ver=1 | u16 cred_len | byte[24] prf_salt | byte[32] masked_secret | byte[cred_len] cred_id`) backed by a Windows Hello platform FIDO2 `PRF` (`hmac-secret`) credential via `webauthn.dll`, verifying `UP|UV` authenticator flags and credential ID on both seal and unseal, scrubbing `pbFirst`, and deleting replaced or orphaned platform credentials via `WebAuthNDeletePlatformCredential`; `wrap_key = BLAKE2b-256(tpm_secret || hello_secret)` decrypts `enc_vkey` with `AAD = blob[0..19] || inv_hdr[68]`.)
+- **Mode 3 — TPM + Windows Hello** uses `80 + n + ct_hello_len` bytes, with `ct_hello_len` in `65..512`.
+  The layout is `header | u16 ct_tpm_len=n | u16 ct_hello_len | byte[n] tpm_ct | byte[ct_hello_len] hello_ct | byte[12] gcm_iv | byte[32] enc_vkey | byte[16] gcm_tag`.
+  (`tpm_ct` seals `tpm_secret[32]` under PCP `Vordr-<KCV>`; `hello_ct` is a `WHLO` v1 envelope (`u32 "WHLO" | u16 ver=1 | u16 cred_len | byte[32] prf_salt | byte[24] verify_tag | byte[cred_len] cred_id`) backed by a Windows Hello platform FIDO2 `PRF` (`hmac-secret`) credential via `webauthn.dll`, verifying `UP|UV` authenticator flags and credential ID on both seal and unseal, scrubbing `pbFirst`, and deleting replaced or orphaned platform credentials via `WebAuthNDeletePlatformCredential`; the PRF output and vault context derive `hello_secret` and `verify_tag`. The key `wrap_key = BLAKE2b-256(tpm_secret || hello_secret)` decrypts `enc_vkey` with `AAD = blob[0..19] || inv_hdr[68]`.)

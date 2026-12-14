@@ -1,7 +1,7 @@
 ; =============================================================================
 ; tpm.asm - optional convenience unlock backed by the platform TPM & Windows Hello.
 ; -----------------------------------------------------------------------------
-; Wraps vault unlock material to non-exportable TPM-resident RSA-2048 keys (CNG
+; Wraps vault unlock material to non-exportable TPM-resident RSA keys (CNG
 ; "Microsoft Platform Crypto Provider") and, in Mode 3 (TPM + Windows Hello),
 ; combines the machine PCP secret with a live user-verifying Windows Hello FIDO2
 ; PRF ("hmac-secret") assertion via webauthn.dll (unpackaged Win32 compatible).
@@ -22,6 +22,7 @@ extern NCryptOpenStorageProvider:proc
 extern NCryptOpenKey:proc
 extern NCryptCreatePersistedKey:proc
 extern NCryptSetProperty:proc
+extern NCryptGetProperty:proc
 extern NCryptFinalizeKey:proc
 extern NCryptEncrypt:proc
 extern NCryptDecrypt:proc
@@ -130,7 +131,6 @@ wa_wh_aaguid db 08h,98h,70h,58h,0CAh,0DCh,4Bh,81h,0B6h,0E1h,30h,0DEh,50h,0DCh,0B
 tbs_getcap_cmd db 80h,01h, 00h,00h,00h,16h, 00h,00h,01h,7Ah, 00h,00h,00h,06h, 00h,00h,02h,0Eh, 00h,00h,00h,03h
 
 align 4
-tpm_keylen     dd 2048                  ; force RSA-2048 (never the provider default)
 tpm_keyusage   dd 1                     ; NCRYPT_ALLOW_DECRYPT_FLAG (decryption ONLY)
 tpm_exppol     dd 0                     ; non-exportable
 wa_bool_true   dd 1
@@ -144,18 +144,26 @@ g_ui_policy label byte                  ; NCRYPT_UI_POLICY (32 bytes, x64)
     dq  ui_desc                         ; pszDescription
 
 align 8
-wa_cose_arr label byte                  ; 2 x WEBAUTHN_COSE_CREDENTIAL_PARAMETER (48 bytes)
-    dd  1, 0                            ; [0] dwVersion = 1 + pad
-    dq  wa_credtype_w                   ;     pwszCredentialType = L"public-key"
-    dd  -7, 0                           ;     lAlg = COSE ES256 (-7) + pad
-    dd  1, 0                            ; [1] dwVersion = 1 + pad
-    dq  wa_credtype_w                   ;     pwszCredentialType = L"public-key"
-    dd  -257, 0                         ;     lAlg = COSE RS256 (-257) + pad
-
-align 8
-wa_cose_params label byte               ; WEBAUTHN_COSE_CREDENTIAL_PARAMETERS (16 bytes)
-    dd  2, 0                            ; cCredentialParameters = 2
-    dq  wa_cose_arr                     ; pCredentialParameters
+; Preferred first. Strict and new-only requests exclude the final ES256 entry.
+wa_cose_arr label byte
+    dd  1, 0
+    dq  wa_credtype_w
+    dd  -35, 0                          ; ES384
+    dd  1, 0
+    dq  wa_credtype_w
+    dd  -36, 0                          ; ES512
+    dd  1, 0
+    dq  wa_credtype_w
+    dd  -257, 0                         ; RS256 (check returned modulus separately)
+    dd  1, 0
+    dq  wa_credtype_w
+    dd  -7, 0                           ; ES256 (compatibility only)
+wa_cose_params label byte
+    dd  3, 0
+    dq  wa_cose_arr
+wa_cose_compat label byte
+    dd  4, 0
+    dq  wa_cose_arr
 
 align 8
 wa_ext_arr label byte                   ; WEBAUTHN_EXTENSION (24 bytes)
@@ -165,10 +173,15 @@ wa_ext_arr label byte                   ; WEBAUTHN_EXTENSION (24 bytes)
 
 .data
 align 4
+public g_tpm_min_bits, g_hello_block
+g_tpm_min_bits dd 2048
+g_hello_block  dd HELLO_NEW
 public g_tpm_last_err
 g_tpm_last_err dd 0                     ; last nonzero NCrypt / WebAuthN HRESULT
 ifdef PROBE_IO
-g_tpm_mock_mode dd 0                    ; 1 only inside cmd_tpmkat software fallback
+public g_tpm_mock_max
+g_tpm_mock_max dd 0
+g_tpm_mock_mode dd 0                    ; 1 only inside cmd_tpmkat mock tests
 endif
 
 .data?
@@ -222,8 +235,7 @@ g_wa_makeopts   db 208 dup (?)          ; WEBAUTHN_AUTHENTICATOR_MAKE_CREDENTIAL
 g_wa_getopts    db 208 dup (?)          ; WEBAUTHN_AUTHENTICATOR_GET_ASSERTION_OPTIONS (200B)
 
 ifdef PROBE_IO
-; 4-slot software TPM simulator used ONLY inside cmd_tpmkat when hardware PCP is
-; absent or in Windows TBS anti-hammering cooldown (0x80290409).
+; 4-slot software TPM simulator used ONLY inside cmd_tpmkat to test each RSA limit.
 MOCK_SLOT_SZ    equ 232                 ; name[128] + pt64[64] + tag32[32] + used[4] + pad[4]
 MOCK_SLOTS      equ 4
 align 8
@@ -231,6 +243,17 @@ g_tpm_mock_slots db (MOCK_SLOT_SZ * MOCK_SLOTS) dup (?)
 endif
 
 .code
+
+CHECK_RSA_BYTES macro width, failure
+    local valid
+    cmp     width, TPM_RSA_MAX
+    je      valid
+    cmp     width, TPM_RSA_MID
+    je      valid
+    cmp     width, TPM_RSA_MIN
+    jne     failure
+valid:
+endm
 
 ; tpm_compute_label() - compute g_tpm_label = SHA-256("Vordr-TPM-v2" || salt || LE32(reqhello!=0)).
 tpm_compute_label proc frame
@@ -341,11 +364,10 @@ twe_no:
     ret
 tpm_wname_eq endp
 
-; tpm_mock_seal(rcx=keyname, rdx=in32, r8=outblob, r9d=cap) -> eax = 256 / 0.
+; tpm_mock_seal(rcx=keyname, rdx=in32, r8=outblob, r9d=width) -> eax = width / 0.
 tpm_mock_seal proc frame
     FRAME_PROLOG 64
-    cmp     r9d, 256
-    jb      tms_fail
+    mov     dword ptr [rbp-40], r9d
     mov     qword ptr [rbp-16], rcx
     mov     qword ptr [rbp-24], rdx
     mov     qword ptr [rbp-32], r8
@@ -422,9 +444,9 @@ tms_cpk:
     lea     rcx, [g_tpm_sha_ctx]
     lea     rdx, [r10+160]
     call    sha256_final
-    ; Generate fresh 256-byte mock ciphertext in outblob and store SHA-256(ct256) in slot+192
+    ; Generate mock ciphertext in outblob and store SHA-256(ciphertext) in slot+192
     mov     rcx, qword ptr [rbp-32]
-    mov     edx, 256
+    mov     edx, dword ptr [rbp-40]
     call    rng_fill
     test    eax, eax
     jz      tms_fail
@@ -432,7 +454,7 @@ tms_cpk:
     call    sha256_init
     lea     rcx, [g_tpm_sha_ctx]
     mov     rdx, qword ptr [rbp-32]
-    mov     r8d, 256
+    mov     r8d, dword ptr [rbp-40]
     call    sha256_update
     mov     r10, qword ptr [rbp-48]
     lea     rcx, [g_tpm_sha_ctx]
@@ -446,7 +468,7 @@ tms_cpk:
     lea     rcx, [g_tpm_label]
     mov     edx, 32
     call    secure_zero
-    mov     eax, 256
+    mov     eax, dword ptr [rbp-40]
     FRAME_EPILOG
     ret
 tms_fail:
@@ -462,8 +484,7 @@ tpm_mock_unseal proc frame
     mov     qword ptr [rbp-24], rdx
     mov     dword ptr [rbp-32], r8d
     mov     qword ptr [rbp-40], r9
-    cmp     r8d, 256
-    jne     tmu_fail
+    CHECK_RSA_BYTES r8d, tmu_fail
     test    r9, r9
     jz      tmu_fail
     xor     r11d, r11d
@@ -487,12 +508,12 @@ tmu_next:
     jb      tmu_find
     jmp     tmu_fail
 tmu_got:
-    ; Verify SHA-256(blob[256]) == slot.tag32
+    ; Verify SHA-256(blob) == slot.tag32
     lea     rcx, [g_tpm_sha_ctx]
     call    sha256_init
     lea     rcx, [g_tpm_sha_ctx]
     mov     rdx, qword ptr [rbp-24]
-    mov     r8d, 256
+    mov     r8d, dword ptr [rbp-32]
     call    sha256_update
     lea     rcx, [g_tpm_sha_ctx]
     lea     rdx, [rbp-96]
@@ -635,18 +656,55 @@ tpm_available endp
 
 ; ===========================================================================
 ; tpm_seal(rcx=keyname, rdx=in32, r8=outblob, r9d=cap) -> eax = blob len (0=fail).
-;   Opens (or creates) the named TPM RSA key, encrypts the 32-byte input with
-;   RSA-OAEP(SHA-256).  RSA-2048 -> a 256-byte blob.
-; ===========================================================================
+; Negotiate only for enrollment. Each attempt starts with a fresh PCP handle.
 public tpm_seal
 tpm_seal proc frame
+    FRAME_PROLOG 80
+    cmp     r9d, TPM_RSA_MAX
+    jb      ts_no_size
+    mov     qword ptr [rbp-24], rcx
+    mov     qword ptr [rbp-32], rdx
+    mov     qword ptr [rbp-40], r8
+    mov     dword ptr [rbp-48], TPM_RSA_MAX
+ts_try_size:
+    mov     rcx, qword ptr [rbp-24]
+    mov     rdx, qword ptr [rbp-32]
+    mov     r8, qword ptr [rbp-40]
+    mov     r9d, dword ptr [rbp-48]
+    call    tpm_seal_size
+    cmp     eax, -1
+    jne     ts_done
+    sub     dword ptr [rbp-48], 128
+    mov     eax, dword ptr [rbp-48]
+    shl     eax, 3
+    cmp     eax, dword ptr [g_tpm_min_bits]
+    jae     ts_try_size
+    mov     dword ptr [g_tpm_last_err], TPM_ERR_POLICY
+ts_no_size:
+    xor     eax, eax
+ts_done:
+    FRAME_EPILOG
+    ret
+tpm_seal endp
+
+; Same arguments, r9d = exact ciphertext bytes. Returns width, 0 on error,
+; or -1 for an unsupported size. Rotating PIN slots must keep the same width.
+public tpm_seal_size
+tpm_seal_size proc frame
     FRAME_PROLOG 192
-    ; [rbp-24]=keyname [rbp-32]=in32 [rbp-40]=outblob [rbp-48]=cap [rbp-52]=ncrypt rc
-    ; [rbp-56]=finalize flags [rbp-64]=encrypt flags [rbp-128..-65]=pt64 (key32 || bind32)
+    ; -24 keyname, -32 in32, -40 outblob, -48 width, -52 status
+    ; -56 finalize flags, -64 encrypt flags, -68 Length in bits, -72 retry status
+    CHECK_RSA_BYTES r9d, ts_fail
+    lea     eax, [r9*8]
+    cmp     eax, dword ptr [g_tpm_min_bits]
+    jb      ts_fail
+    mov     dword ptr [rbp-72], 0
     mov     dword ptr [g_tpm_last_err], 0
 ifdef PROBE_IO
     cmp     dword ptr [g_tpm_mock_mode], 0
     je      @F
+    cmp     r9d, dword ptr [g_tpm_mock_max]
+    ja      ts_unsupported
     call    tpm_mock_seal
     FRAME_EPILOG
     ret
@@ -665,8 +723,8 @@ endif
     jz      ts_fail
     test    r8, r8
     jz      ts_fail
-    cmp     r9d, 256
-    jb      ts_fail
+    shl     r9d, 3
+    mov     dword ptr [rbp-68], r9d
     WINCALL NCryptOpenStorageProvider, addr g_tpm_prov, addr tpm_prov, 0
     test    eax, eax
     jnz     ts_rec_fail
@@ -675,22 +733,22 @@ endif
     test    eax, eax
     jnz     ts_rec_freeprov
     WINCALL NCryptSetProperty, qword ptr [g_tpm_key], addr tpm_lenprop, \
-            addr tpm_keylen, 4, 0
+            addr rbp-68, 4, 0
     test    eax, eax
-    jnz     ts_rec_delkey
+    jnz     ts_length_error
     WINCALL NCryptSetProperty, qword ptr [g_tpm_key], addr key_usage_prop, \
             addr tpm_keyusage, 4, 0
     test    eax, eax
     jz      ts_chk_exp
     cmp     eax, 80090029h              ; NTE_NOT_SUPPORTED on fixed-usage PCP providers
-    jne     ts_rec_delkey
+    jne     ts_abandon
 ts_chk_exp:
     WINCALL NCryptSetProperty, qword ptr [g_tpm_key], addr export_pol_prop, \
             addr tpm_exppol, 4, 0
     test    eax, eax
     jz      ts_pol_ok
     cmp     eax, 80090029h              ; NTE_NOT_SUPPORTED when TPM hardware fixes export=0
-    jne     ts_rec_delkey
+    jne     ts_abandon
 ts_pol_ok:
     mov     dword ptr [rbp-56], NCRYPT_SILENT_FLAG
     mov     dword ptr [rbp-64], NCRYPT_OAEP_SILENT
@@ -701,13 +759,13 @@ ts_pol_ok:
     WINCALL NCryptSetProperty, qword ptr [g_tpm_key], addr ui_policy_prop, \
             addr g_ui_policy, 32, 0
     test    eax, eax
-    jnz     ts_rec_delkey
+    jnz     ts_abandon
     mov     dword ptr [rbp-56], 0
     mov     dword ptr [rbp-64], NCRYPT_PAD_OAEP
 ts_finalize:
     WINCALL NCryptFinalizeKey, qword ptr [g_tpm_key], dword ptr [rbp-56]
     test    eax, eax
-    jnz     ts_rec_delkey
+    jnz     ts_finalize_error
     call    tpm_compute_label
     xor     ecx, ecx
     call    tpm_build_oaep
@@ -755,7 +813,7 @@ ts_cpk:
     test    eax, eax
     jz      ts_delkey
     cmp     eax, dword ptr [rbp-48]
-    ja      ts_delkey
+    jne     ts_delkey
     WINCALL NCryptFreeObject, qword ptr [g_tpm_key]
     mov     qword ptr [g_tpm_key], 0
     WINCALL NCryptFreeObject, qword ptr [g_tpm_prov]
@@ -763,8 +821,38 @@ ts_cpk:
     mov     eax, dword ptr [g_tpm_cbres]
     FRAME_EPILOG
     ret
-ts_rec_delkey:
+ts_length_error:
+    ; Invalid parameter is size-specific only while setting Length.
+    cmp     eax, 80090027h                      ; NTE_INVALID_PARAMETER
+    je      ts_retry
+    cmp     eax, 80290403h                      ; TPM_E_PCP_INVALID_PARAMETER
+    je      ts_retry
+ts_finalize_error:
+    cmp     eax, 80290405h                      ; TPM_E_PCP_NOT_SUPPORTED
+    je      ts_retry
+    cmp     eax, 80090004h                      ; NTE_BAD_LEN
+    je      ts_retry
+    cmp     eax, 80090029h                      ; NTE_NOT_SUPPORTED
+    je      ts_retry
+    mov     ecx, eax
+    and     ecx, 0FFFFF0BFh                   ; strip TPM 2.0 parameter index and P bit
+    cmp     ecx, 80280087h                      ; TPM_20_E_KEY_SIZE
+    jne     ts_abandon
+ts_retry:
+    mov     dword ptr [rbp-72], -1
+ts_abandon:
     mov     dword ptr [g_tpm_last_err], eax
+    ; Free an unfinalized key without deleting a persisted key of the same name.
+    WINCALL NCryptFreeObject, qword ptr [g_tpm_key]
+    mov     qword ptr [g_tpm_key], 0
+    WINCALL NCryptFreeObject, qword ptr [g_tpm_prov]
+    mov     qword ptr [g_tpm_prov], 0
+    cmp     dword ptr [rbp-72], 0
+    je      ts_fail
+ts_unsupported:
+    mov     eax, -1
+    FRAME_EPILOG
+    ret
 ts_delkey:
     WINCALL NCryptDeleteKey, qword ptr [g_tpm_key], 0
     test    eax, eax
@@ -786,7 +874,7 @@ ts_fail:
     xor     eax, eax
     FRAME_EPILOG
     ret
-tpm_seal endp
+tpm_seal_size endp
 
 ; ===========================================================================
 ; tpm_unseal(rcx=keyname, rdx=blob, r8d=bloblen, r9=out32) -> eax = 1 / 0.
@@ -796,7 +884,7 @@ tpm_unseal proc frame
     FRAME_PROLOG 224
     ; [rbp-24]=keyname [rbp-32]=blob [rbp-40]=bloblen [rbp-48]=out32
     ; [rbp-56]=OpenKey flag [rbp-64]=Decrypt flag
-    ; [rbp-128..-65]=pt64  [rbp-160..-129]=exp_tag
+    ; [rbp-68]=key bits [rbp-72]=property bytes [rbp-160..-129]=exp_tag
     mov     dword ptr [g_tpm_last_err], 0
 ifdef PROBE_IO
     cmp     dword ptr [g_tpm_mock_mode], 0
@@ -823,8 +911,11 @@ endif
     je      tu_fail
     cmp     qword ptr [rbp-32], 0
     je      tu_fail
-    cmp     dword ptr [rbp-40], 256
-    jne     tu_fail
+    mov     eax, dword ptr [rbp-40]
+    CHECK_RSA_BYTES eax, tu_fail
+    shl     eax, 3
+    cmp     eax, dword ptr [g_tpm_min_bits]
+    jb      tu_fail
     cmp     qword ptr [rbp-48], 0
     je      tu_fail
     WINCALL NCryptOpenStorageProvider, addr g_tpm_prov, addr tpm_prov, 0
@@ -843,6 +934,17 @@ tu_flags:
             qword ptr [rbp-24], 0, dword ptr [rbp-56]
     test    eax, eax
     jnz     tu_rec_freeprov
+    ; Compare the persisted key with the envelope before asking PCP to decrypt.
+    WINCALL NCryptGetProperty, qword ptr [g_tpm_key], addr tpm_lenprop, \
+            addr rbp-68, 4, addr rbp-72, 0
+    test    eax, eax
+    jnz     tu_rec_freekey
+    cmp     dword ptr [rbp-72], 4
+    jne     tu_freekey
+    mov     eax, dword ptr [rbp-40]
+    shl     eax, 3
+    cmp     dword ptr [rbp-68], eax
+    jne     tu_freekey
     cmp     dword ptr [g_tpm_reqhello], 0
     je      tu_dec
     mov     rcx, qword ptr [g_tpm_key]
@@ -1486,7 +1588,161 @@ wgpa_fail:
     ret
 wa_get_prf_assertion endp
 
-; tpm_hello_seal(rcx=out_sec32, rdx=outblob, r8d=cap) -> eax = blob len (0=fail/cancelled).
+; Profile numbers are the curve or RSA modulus size in bits. Zero means a
+; legacy Hello record with no authenticated profile. edx=1 for new credentials.
+public tpm_hello_allowed
+tpm_hello_allowed proc
+    cmp     ecx, 384
+    je      tha_yes
+    cmp     ecx, 521
+    je      tha_yes
+    cmp     ecx, 256
+    je      tha_small
+    test    ecx, ecx
+    jnz     tha_rsa
+    test    edx, edx
+    jnz     tha_no
+    cmp     dword ptr [g_tpm_min_bits], 2048
+    jne     tha_no
+tha_small:
+    mov     eax, dword ptr [g_hello_block]
+    test    eax, eax
+    jz      tha_yes
+    test    edx, edx
+    jnz     tha_no
+    cmp     eax, HELLO_NEW
+    jne     tha_no
+    jmp     tha_yes
+tha_rsa:
+    cmp     ecx, 2048
+    je      @F
+    cmp     ecx, 3072
+    je      @F
+    cmp     ecx, 4096
+    jne     tha_no
+@@: cmp     ecx, dword ptr [g_tpm_min_bits]
+    jb      tha_no
+tha_yes:
+    mov     eax, 1
+    ret
+tha_no:
+    xor     eax, eax
+    ret
+tpm_hello_allowed endp
+
+; Parse only the CTAP2 canonical COSE_Key maps requested above. Read the
+; credential key, never the signing algorithm of the attestation certificate.
+; rcx=credentialPublicKey, edx=bytes remaining including optional extensions.
+wa_key_profile proc
+    cmp     edx, 11
+    jb      wkp_no
+    cmp     dword ptr [rcx], 030201A5h          ; {1:2 (EC2), 3:alg, ...}
+    jne     wkp_rsa
+    mov     eax, 256
+    mov     r8d, 32
+    cmp     byte ptr [rcx+4], 26h               ; -7
+    jne     wkp_large
+    cmp     word ptr [rcx+5], 0120h             ; -1:1 (P-256)
+    jne     wkp_no
+    add     rcx, 7
+    sub     edx, 7
+    jmp     wkp_xy
+wkp_large:
+    mov     eax, 384
+    mov     r8d, 48
+    cmp     dword ptr [rcx+4], 02202238h        ; -35, -1:2 (P-384)
+    je      @F
+    mov     eax, 521
+    mov     r8d, 66
+    cmp     dword ptr [rcx+4], 03202338h        ; -36, -1:3 (P-521)
+    jne     wkp_no
+@@: add     rcx, 8
+    sub     edx, 8
+wkp_xy:
+    lea     r9d, [r8*2+6]
+    cmp     edx, r9d
+    jb      wkp_no
+    cmp     word ptr [rcx], 5821h               ; -2: bstr(x)
+    jne     wkp_no
+    cmp     byte ptr [rcx+2], r8b
+    jne     wkp_no
+    cmp     word ptr [rcx+r8+3], 5822h          ; -3: bstr(y)
+    jne     wkp_no
+    cmp     byte ptr [rcx+r8+5], r8b
+    jne     wkp_no
+    ret
+wkp_rsa:
+    cmp     dword ptr [rcx], 030301A4h          ; {1:3 (RSA), 3:alg, ...}
+    jne     wkp_no
+    cmp     dword ptr [rcx+4], 20000139h        ; -257, -1: n
+    jne     wkp_no
+    cmp     byte ptr [rcx+8], 59h
+    jne     wkp_no
+    movzx   eax, byte ptr [rcx+9]
+    shl     eax, 8
+    mov     al, byte ptr [rcx+10]
+    CHECK_RSA_BYTES eax, wkp_no
+    lea     r8d, [rax+13]
+    cmp     edx, r8d
+    jb      wkp_no
+    test    byte ptr [rcx+11], 80h              ; full-width unsigned modulus
+    jz      wkp_no
+    cmp     byte ptr [rcx+rax+11], 21h          ; -2: e
+    jne     wkp_no
+    movzx   r9d, byte ptr [rcx+rax+12]
+    sub     r9d, 40h
+    cmp     r9d, 1
+    jb      wkp_no
+    cmp     r9d, 8
+    ja      wkp_no
+    add     r8d, r9d
+    cmp     edx, r8d
+    jb      wkp_no
+    shl     eax, 3
+    ret
+wkp_no:
+    xor     eax, eax
+    ret
+wa_key_profile endp
+
+; rcx=Windows attestation, cbCredentialId already bounded, pointer checked.
+wa_attested_profile proc
+    mov     r10, qword ptr [rcx+24]             ; authenticatorData
+    test    r10, r10
+    jz      wap_no
+    mov     edx, dword ptr [rcx+16]
+    mov     r8d, dword ptr [rcx+80]
+    lea     eax, [r8+55]                        ; fixed fields + AAGUID + id length
+    cmp     edx, eax
+    jb      wap_no
+    sub     edx, eax
+    movzx   eax, byte ptr [r10+32]
+    and     eax, 45h                            ; AT, UP, UV
+    cmp     eax, 45h
+    jne     wap_no
+    movzx   eax, byte ptr [r10+53]
+    shl     eax, 8
+    mov     al, byte ptr [r10+54]
+    cmp     eax, r8d
+    jne     wap_no
+    mov     r11, qword ptr [rcx+88]
+    add     r10, 55
+    xor     ecx, ecx
+wap_id:
+    mov     al, byte ptr [r10+rcx]
+    cmp     al, byte ptr [r11+rcx]
+    jne     wap_no
+    inc     ecx
+    cmp     ecx, r8d
+    jb      wap_id
+    add     rcx, r10
+    jmp     wa_key_profile
+wap_no:
+    xor     eax, eax
+    ret
+wa_attested_profile endp
+
+; tpm_hello_seal(rcx=out_sec32, rdx=outblob, r8d=cap) -> eax=length or 0, edx=profile.
 ;   Creates a Windows Hello FIDO2 platform credential with PRF ("hmac-secret"),
 ;   derives out_sec32[32] from the live 32-byte PRF output, and writes the WHLO
 ;   envelope into outblob[0..64+cred_len-1].
@@ -1608,6 +1864,10 @@ ths_setver:
     lea     rdx, [g_wa_rp]
     lea     r8, [g_wa_user]
     lea     r9, [wa_cose_params]
+    cmp     dword ptr [g_hello_block], HELLO_COMPAT
+    jne     @F
+    lea     r9, [wa_cose_compat]
+@@:
     lea     rax, [g_wa_cdata]
     mov     qword ptr [rsp+32], rax
     lea     rax, [g_wa_makeopts]
@@ -1638,6 +1898,18 @@ ths_made:
     je      ths_free_fail
     mov     dword ptr [rbp-36], eax             ; cred_len
 
+    mov     rcx, r10
+    call    wa_attested_profile
+    mov     dword ptr [rbp-56], eax
+    mov     ecx, eax
+    mov     edx, 1
+    call    tpm_hello_allowed
+    test    eax, eax
+    jnz     @F
+    mov     dword ptr [g_tpm_last_err], TPM_ERR_POLICY
+    jmp     ths_free_fail
+@@: mov     r10, qword ptr [rbp-48]
+    mov     eax, dword ptr [rbp-36]
     ; Copy cred_id into outblob + 64 now
     mov     r11, qword ptr [rbp-24]
     add     r11, WHLO_HDR_LEN
@@ -1771,6 +2043,7 @@ ths_cptag:
     call    secure_zero
     mov     eax, dword ptr [rbp-36]
     add     eax, WHLO_HDR_LEN
+    mov     edx, dword ptr [rbp-56]
     FRAME_EPILOG
     ret
 
@@ -2692,12 +2965,28 @@ extern print_a:proc
 
 .data
 align 2
+; Synthetic authenticator data and canonical public-key encodings. No Hello UI.
+tpk_auth db 32 dup (0), 45h, 20 dup (0), 0, 1
+tpk_id   db 73h
+tpk_ec384 db 0A5h,1,2,3,38h,22h,20h,2,21h,58h,48,48 dup (0),22h,58h,48,48 dup (0)
+TPK_AUTH_LEN equ ($ - tpk_auth)
+tpk_ec256 db 0A5h,1,2,3,26h,20h,1,21h,58h,32,32 dup (0),22h,58h,32,32 dup (0)
+TPK_256_LEN equ ($ - tpk_ec256)
+tpk_ec521 db 0A5h,1,2,3,38h,23h,20h,3,21h,58h,66,66 dup (0),22h,58h,66,66 dup (0)
+TPK_521_LEN equ ($ - tpk_ec521)
+tpk_rskey db 0A4h,1,3,3,39h,1,0,20h,59h,1,0,80h,255 dup (0),21h,43h,1,0,1
+TPK_RS_LEN equ ($ - tpk_rskey)
+align 8
+tpk_att dq 0,0,TPK_AUTH_LEN,tpk_auth,6 dup (0),1,tpk_id
 WSTR tpk_key, <VordrTpmKatKey>
 WSTR tpk_sid_exp, <S-1-5-21-100-200-1002>
 tpk_sid_bin db 1, 4, 0,0,0,0,0,5
             dd 21, 100, 200, 1002
-CSTR tpk_ok_live, "tpmkat: PASS (OAEP v2 + S0/S1 anti-replay + 3-strike revoke + reseal + cooldown + Hello probe)",13,10
-CSTR tpk_ok_sw,   "tpmkat: PASS (OAEP v2 + mock-PCP S0/S1 anti-replay + 3-strike revoke + reseal + cooldown)",13,10
+CSTR tpk_rsa4096, "tpmkat: live PCP selected RSA-4096",13,10
+CSTR tpk_rsa3072, "tpmkat: live PCP selected RSA-3072",13,10
+CSTR tpk_rsa2048, "tpmkat: live PCP selected RSA-2048",13,10
+CSTR tpk_ok_live, "tpmkat: PASS (RSA 4096/3072/2048 + Hello key policy + OAEP v2 + S0/S1 anti-replay + 3-strike revoke + reseal + cooldown + Hello probe)",13,10
+CSTR tpk_ok_sw,   "tpmkat: PASS (RSA 4096/3072/2048 + Hello key policy + OAEP v2 + mock-PCP S0/S1 anti-replay + 3-strike revoke + reseal + cooldown)",13,10
 CSTR tpk_bad,     "tpmkat: FAIL",13,10
 .data?
 tpk_in      db 32 dup (?)
@@ -2873,6 +3162,102 @@ tpk_cp1:
     test    eax, eax
     jnz     tpk_fail
 
+    ; Check MakeCredential key extraction, truncation and policy before live PCP.
+    lea     rcx, [tpk_att]
+    call    wa_attested_profile
+    cmp     eax, 384
+    jne     tpk_fail
+    lea     rcx, [tpk_ec256]
+    mov     edx, TPK_256_LEN
+    call    wa_key_profile
+    cmp     eax, 256
+    jne     tpk_fail
+    lea     rcx, [tpk_ec521]
+    mov     edx, TPK_521_LEN
+    call    wa_key_profile
+    cmp     eax, 521
+    jne     tpk_fail
+    lea     rcx, [tpk_rskey]
+    mov     edx, TPK_RS_LEN
+    call    wa_key_profile
+    cmp     eax, 2048
+    jne     tpk_fail
+    lea     rcx, [tpk_rskey]
+    mov     edx, TPK_RS_LEN - 1
+    call    wa_key_profile
+    test    eax, eax
+    jnz     tpk_fail
+    lea     rcx, [tpk_ec384]
+    mov     edx, TPK_AUTH_LEN - 56 - 1
+    call    wa_key_profile
+    test    eax, eax
+    jnz     tpk_fail
+    WINCALL tpm_hello_allowed, 256, 1
+    test    eax, eax
+    jnz     tpk_fail
+    WINCALL tpm_hello_allowed, 256, 0
+    test    eax, eax
+    jz      tpk_fail
+    mov     dword ptr [g_hello_block], HELLO_COMPAT
+    WINCALL tpm_hello_allowed, 256, 1
+    test    eax, eax
+    jz      tpk_fail
+    mov     dword ptr [g_hello_block], HELLO_STRICT
+    WINCALL tpm_hello_allowed, 256, 0
+    test    eax, eax
+    jnz     tpk_fail
+    WINCALL tpm_hello_allowed, 0, 0
+    test    eax, eax
+    jnz     tpk_fail
+    WINCALL tpm_hello_allowed, 384, 1
+    test    eax, eax
+    jz      tpk_fail
+    mov     dword ptr [g_hello_block], HELLO_NEW
+    mov     dword ptr [g_tpm_min_bits], 3072
+    WINCALL tpm_hello_allowed, 2048, 1
+    test    eax, eax
+    jnz     tpk_fail
+    WINCALL tpm_hello_allowed, 0, 0
+    test    eax, eax
+    jnz     tpk_fail
+    WINCALL tpm_hello_allowed, 3072, 1
+    test    eax, eax
+    jz      tpk_fail
+    mov     dword ptr [g_tpm_mock_mode], 1
+    mov     dword ptr [g_tpm_mock_max], TPM_RSA_MIN
+    WINCALL tpm_seal, addr tpk_key, addr tpk_in, addr tpk_blob, TPM_RSA_MAX
+    mov     dword ptr [g_tpm_min_bits], 2048
+    test    eax, eax
+    jnz     tpk_mock_done
+    cmp     dword ptr [g_tpm_last_err], TPM_ERR_POLICY
+    jne     tpk_fail
+
+    ; Run all three provider limits even on systems with a live TPM.
+    mov     dword ptr [g_tpm_mock_mode], 1
+    mov     dword ptr [g_tpm_mock_max], TPM_RSA_MAX
+tpk_limit:
+    call    vault_tpm_pin_kat
+    test    eax, eax
+    jnz     tpk_mock_done
+    sub     dword ptr [g_tpm_mock_max], 128
+    cmp     dword ptr [g_tpm_mock_max], TPM_RSA_MIN
+    jae     tpk_limit
+    ; Even the minimum is unsupported. Never substitute a software key.
+    lea     rcx, [tpk_key]
+    lea     rdx, [tpk_in]
+    lea     r8, [tpk_blob]
+    mov     r9d, TPM_RSA_MAX
+    call    tpm_seal
+tpk_mock_done:
+    mov     dword ptr [rbp-32], eax
+    mov     dword ptr [g_tpm_mock_mode], 0
+    mov     dword ptr [g_tpm_mock_max], 0
+    lea     rcx, [g_tpm_mock_slots]
+    mov     edx, MOCK_SLOT_SZ * MOCK_SLOTS
+    call    secure_zero
+    cmp     dword ptr [rbp-32], 0
+    jne     tpk_fail
+
     ; 5) Live PCP check when silent TPM key creation succeeds on this host
     call    tpm_available
     test    eax, eax
@@ -2883,7 +3268,7 @@ tpk_cp1:
     mov     r9d, 512
     call    tpm_seal
     test    eax, eax
-    jz      tpk_sw_ok                           ; PCP unavailable or in OS cooldown -> run mock KAT
+    jz      tpk_sw_ok                           ; PCP unavailable or in OS cooldown, mock KAT already passed
     mov     dword ptr [rbp-28], eax             ; bloblen
     ; Flip 1 salt bit -> tpm_unseal MUST reject and wipe out32
     xor     byte ptr [g_hdr + VH_SALT], 1
@@ -2941,6 +3326,15 @@ endif
     mov     edx, 32
     call    secure_zero
     call    tpk_restore
+    lea     rcx, [tpk_rsa4096]
+    cmp     dword ptr [rbp-28], TPM_RSA_MAX
+    je      @F
+    lea     rcx, [tpk_rsa3072]
+    cmp     dword ptr [rbp-28], TPM_RSA_MID
+    je      @F
+    lea     rcx, [tpk_rsa2048]
+@@: mov     edx, tpk_rsa4096_len
+    call    print_a
     lea     rcx, [tpk_ok_live]
     mov     edx, tpk_ok_live_len
     call    print_a
@@ -2949,18 +3343,6 @@ endif
     ret
 
 tpk_sw_ok:
-ifdef PROBE_IO
-    ; Exercise the full Mode 2 envelope + disk reseal + 3-strike revocation KAT against mock PCP
-    mov     dword ptr [g_tpm_mock_mode], 1
-    call    vault_tpm_pin_kat
-    mov     dword ptr [rbp-32], eax
-    mov     dword ptr [g_tpm_mock_mode], 0
-    lea     rcx, [g_tpm_mock_slots]
-    mov     edx, MOCK_SLOT_SZ * MOCK_SLOTS
-    call    secure_zero
-    cmp     dword ptr [rbp-32], 0
-    jne     tpk_fail
-endif
     call    tpk_restore
     lea     rcx, [tpk_ok_sw]
     mov     edx, tpk_ok_sw_len

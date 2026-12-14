@@ -166,6 +166,11 @@ extern vault_tpm_enroll_hello:proc
 extern vault_tpm_forget:proc
 extern vault_tpm_has:proc
 extern vault_tpm_mode_get:proc
+extern vault_tpm_allowed:proc
+extern vault_hello_profile:proc
+extern cfg_get_dword_checked:proc
+extern g_tpm_min_bits:dword
+extern g_hello_block:dword
 extern tpm_available:proc
 extern tpm_hello_available:proc
 extern reg_load_vault:proc
@@ -849,6 +854,11 @@ IDC_V_MTPMTRIESL equ 287              ; "TPM PIN max attempts:" label
 IDC_V_MTPMTRIES equ 288               ; TPM PIN max attempts edit
 IDC_V_MBKD    equ 289                 ; backdrop style cycle button (settings)
 IDC_V_MBKDL   equ 290                 ; "Backdrop" label
+IDC_V_MRSA     equ 310
+IDC_V_MCURVE   equ 311
+IDC_V_MKEYSTATE equ 312
+IDC_V_MRSAL    equ 313
+IDC_V_MCURVEL  equ 314
 IDC_V_TOAST   equ 296                 ; clipboard copy toast + countdown pill (#2)
 IDC_V_COLORPW equ 244                 ; overlay: colored revealed secret (owner-draw)
 IDC_V_MEXPORT equ 245                 ; "Export secrets..." button (.vaultz archive)
@@ -1155,7 +1165,7 @@ WSTR t_rbtitle,     <Vault rollback warning>
 WSTR t_exttitle,    <Vault changed on disk>
 WSTR s_reloaded,    <This vault was changed by someone else and has been reloaded from disk. Your change was not saved - re-apply it and save again.>
 WSTR t_reloaded,    <Vault reloaded>
-WSTR s_busy,        <Another user is saving this vault right now. Your change is kept in memory - try saving again in a moment.>
+WSTR s_busy,        <Another user is saving this vault right now. Your change was not saved. Please try again in a moment.>
 WSTR s_nolock,      <Vordr could not lock all secret buffers into RAM on this system, so decrypted secrets may be written to the pagefile. Consider closing memory-heavy apps.>
 WSTR t_nolock,      <Secrets not pinned to RAM>
 WSTR s_lkdiag1,     <Diagnostic: VirtualLock error >
@@ -1214,8 +1224,9 @@ motw_body   db "[ZoneTransfer]",13,10,"ZoneId=3",13,10
 motw_body_len equ $ - motw_body
 WSTR s_tempbusy,    <Some preview files are still in use. Close their applications and try exiting again. Cleanup will keep retrying while Vordr is running.>
 WSTR s_editnomem,   <Could not allocate secure memory for this edit. Your changes have not been saved. Please retry.>
+WSTR s_entryfail,   <Vordr could not save this change. The entry list is unchanged. Please try again.>
 WSTR s_nofieldroom, <This record already has the maximum number of fields.>
-WSTR s_resealfail,  <Unable to write to the vault file - it may be read-only or locked by another program. Your changes are kept in memory. Retry saving now?>
+WSTR s_resealfail,  <Unable to write to the vault file. It may be read-only or locked by another program. Retry saving now?>
 WSTR t_overwrite,   <Vordr - vault already exists>
 WSTR m_overwrite,   <A vault file already exists at this location. Creating a new vault will PERMANENTLY destroy it and every entry it holds. Overwrite it?>
 WSTR s_kept,        <Existing vault kept. Cancel, or use "Create new..." to choose a different file.>
@@ -1234,6 +1245,20 @@ WSTR cue_search,    <Search>
 WSTR sel_cap_imp,   <Vordr - Select entries to import>
 WSTR sel_ok_imp,    <Import>
 WSTR t_tpminfo,     <TPM Unlock>
+WSTR s_key_policy,  <No available key met the RSA or Windows Hello policy. Use your master password.>
+WSTR s_policy_save, <The key settings could not be saved or were changed by an administrator. Vordr has reloaded the saved policy and skipped enrollment.>
+WSTR s_key_block,   <Key policy blocks this shortcut. Use your master password. To replace it, save TPM Unlock as Off, then enable it again.>
+WSTR s_key_hint,    <RSA applies to TPM and Hello keys. Blocking P-256 for all credentials also blocks older Hello records with an unknown key type.>
+WSTR s_key_legacy,  <This vault has an older Hello credential with an unknown signing algorithm. Re-enroll to record the key type.>
+WSTR s_key_p256,    <This vault uses a P-256 Hello credential. Re-enroll with P-256 blocked to request a different key.>
+WSTR s_key_rsa2048, <Windows Hello uses RSA-2048 for this vault. The TPM wrapping key is separate.>
+WSTR s_rsa_min,     <2048 bits>
+WSTR s_rsa_mid,     <3072 bits>
+WSTR s_rsa_max,     <4096 bits>
+WSTR s_hello_compat,<Off>
+WSTR s_hello_new,   <New credentials>
+WSTR s_hello_all,   <All credentials>
+WSTR s_rsa2048,     <TPM Unlock for this vault uses RSA-2048, the smallest supported RSA key size. This setting only affects the TPM shortcut. Vault encryption is unchanged.>
 WSTR m_tpminfo,     <Choose how TPM 2.0 unlocks this vault: Off, TPM only, TPM + PIN (Argon2id-stretched PIN with rotating TPM state key that revokes TPM unlock after max failed tries), or TPM + Hello. Master password always works.>
 WSTR t_msecinfo,    <Secure Unlock>
 WSTR m_msecinfo,    <Password entry uses a private desktop to block opportunistic normal-desktop keystroke hooks. Same-user processes are not isolated (unlike UAC). If unavailable, Vordr asks before falling back (unless locked by policy).>
@@ -1284,6 +1309,8 @@ WSTR wv_secunlock,  <SecureUnlock>
 WSTR wv_tpm,        <TpmUnlock>
 WSTR wv_tpmmode,    <TpmUnlockMode>
 WSTR wv_tpmminmode, <TpmMinMode>
+WSTR wv_rsamin,     <TpmMinRsaBits>
+WSTR wv_blockp256,  <HelloBlockP256>
 WSTR wv_tpmtries,   <TpmPinMaxAttempts>
 WSTR wv_allowunc,   <AllowUncVault>
 WSTR wv_allowsccap, <AllowScreenCapture>
@@ -1617,7 +1644,7 @@ WSTR s_pinrevoked,   <Too many incorrect PIN attempts. TPM unlock has been revok
 WSTR s_pu_rem1,      <Incorrect PIN (>
 WSTR s_pu_rem2,      < attempts remaining).>
 WSTR s_pu_rem_one,   <Incorrect PIN (1 attempt remaining before TPM unlock is revoked).>
-WSTR s_hello_fail,   <Windows Hello enrollment was cancelled or unavailable. Set up Windows Hello in Windows Settings first.>
+WSTR s_hello_fail,   <Windows Hello enrollment was cancelled or unavailable. Check that Windows Hello supports the selected key policy and the PRF extension.>
 WSTR s_tpm_pin_fail, <TPM + PIN enrollment could not be completed.>
 WSTR s_cd_os1,       <Windows TPM anti-hammering protection is active (>
 WSTR s_cd_os2,       <Windows blocks standard-user TPM key operations for >
@@ -1948,6 +1975,12 @@ g_setrows label byte
     dd IDC_V_MTPM,    SK_BTN            ; mode cycle button; gui_menu_save enrolls + persists
     dq 0,                  0,            g_tpm_lock
     dd 0,             SF_NEEDHW
+    dd IDC_V_MRSA,    SK_BTN
+    dq g_tpm_min_bits,     wv_rsamin,    g_rsa_lock
+    dd 0,             0
+    dd IDC_V_MCURVE,  SK_BTN
+    dq g_hello_block,      wv_blockp256, g_curve_lock
+    dd 0,             0
     dd IDC_V_MSECD,   SK_TOG
     dq g_secunlock,        wv_secunlock, g_secunlock_lock
     dd 0,             0
@@ -1980,8 +2013,11 @@ g_showing   dd ?                      ; 1 = a modal dialog is currently open (re
 g_msg_text  dq ?                      ; Fluent message box: body text / title / flags
 g_msg_title dq ?
 g_msg_flags dd ?
+g_rsa_warned dd ?                     ; suppress repeated prompts on relock
 g_tpm_want  dd ?                      ; TPM Unlock mode (0=Off, 1=Alone, 2=PIN, 3=Hello)
 g_hello_present dd ?                  ; 1 = Windows Hello platform authenticator available
+g_rsa_lock      dd ?
+g_curve_lock    dd ?
 g_tpm_minmode   dd ?                  ; HKLM-only TpmMinMode floor (0..3)
 g_pol_pinlen_lock dd ?                ; 1 = PinMinLen forced by HKLM policy
 g_pol_pintriv_lock dd ?               ; 1 = PinRejectTrivial forced by HKLM policy
@@ -4685,6 +4721,12 @@ gui_w_append_hhmm endp
 ; gui_tpm_err_msg(rcx = default_wstr) -> rax = detailed g_tpm_cd_msgw if anti-hammering active, else rcx.
 gui_tpm_err_msg proc frame
     FRAME_PROLOG 96
+    cmp     dword ptr [g_tpm_last_err], TPM_ERR_POLICY
+    jne     @F
+    lea     rax, [s_key_policy]
+    FRAME_EPILOG
+    ret
+@@:
     ; [rbp-16]=def_wstr  [rbp-48..rbp-17]=TPM_CD_INFO(32B)
     mov     qword ptr [rbp-16], rcx
     lea     rcx, [rbp-48]
@@ -9590,9 +9632,10 @@ gg_lcp:
     test    ax, ax
     jz      gg_lcd
     inc     r8d
-    cmp     r8d, 127
+    cmp     r8d, LBL_MAXCH
     jb      gg_lcp
 gg_lcd:
+    mov     word ptr [r11+r8*2], 0              ; at the limit the loop copied no terminator
     inc     r8d
     mov     eax, r8d
     shl     eax, 1
@@ -9906,9 +9949,9 @@ gpc_adddone:
 gui_pwhist_capture endp
 
 ifdef PROBE_IO
-; gui_phtest() -> eax = g_pwhist_n after a synthetic capture (headless probe).
+; gui_phtest() -> eax = 1 on success or a diagnostic code on failure.
 ;   Seeds one original secret ("Password"="oldpw") + a new secret field "newpw",
-;   runs gui_pwhist_capture; a working capture returns 1.
+;   checks capture and verifies newest-event retention at the field limit.
 public gui_phtest
 gui_phtest proc frame
     FRAME_PROLOG 48
@@ -9961,6 +10004,19 @@ gui_phtest proc frame
     mov     r10, qword ptr [r10+16]           ; emitted value {u32 len, ft, label\0, pw\0}
     cmp     word ptr [r10+12], 'P'            ; 80 = emitted label wrong
     jne     pht_e80
+    ; Only two slots remain. The newest pair must survive in chronological order.
+    WINCALL pwh_append, 2, addr pht_loginw, addr pht_staysw, PWHA_CHANGED
+    WINCALL pwh_append, 3, addr pht_loginw, addr pht_staysw, PWHA_CHANGED
+    mov     dword ptr [g_field_n], MAX_FIELDS-2
+    call    gui_pwhist_emit
+    cmp     dword ptr [g_field_n], MAX_FIELDS
+    jne     pht_e90
+    mov     r10, qword ptr [g_field_list+(MAX_FIELDS-2)*24+16]
+    cmp     qword ptr [r10+4], 2
+    jne     pht_e90
+    mov     r10, qword ptr [g_field_list+(MAX_FIELDS-1)*24+16]
+    cmp     qword ptr [r10+4], 3
+    jne     pht_e90
     mov     eax, 1                            ; all good
     FRAME_EPILOG
     ret
@@ -9996,18 +10052,27 @@ pht_e80:
     mov     eax, 80
     FRAME_EPILOG
     ret
+pht_e90:
+    mov     eax, 90
+    FRAME_EPILOG
+    ret
 gui_phtest endp
 endif
 
 
-; gui_pwhist_emit() - append every g_pwhist entry to g_field_list as a reserved
+; gui_pwhist_emit() - append the newest history that fits, oldest first, as a reserved
 ;   VF_PWHIST|VFL_RAW field: value = {u32 len, u64 ft, label wide\0, pw wide\0,
 ;   u32 action} built into g_pwhblob so it survives until vault_build_entry
 ;   consumes it.  The action trails the strings so records written before it
 ;   existed still parse (a short record reads back as PWHA_CHANGED).
 gui_pwhist_emit proc frame
     FRAME_PROLOG 64
-    mov     dword ptr [rbp-24], 0            ; i
+    mov     eax, dword ptr [g_pwhist_n]
+    add     eax, dword ptr [g_field_n]
+    sub     eax, MAX_FIELDS                  ; skip the oldest events if space is tight
+    jns     @F
+    xor     eax, eax
+@@: mov     dword ptr [rbp-24], eax
 gpe_loop:
     mov     eax, dword ptr [rbp-24]
     cmp     eax, dword ptr [g_pwhist_n]
@@ -10131,13 +10196,113 @@ gccp_ok:
     ret
 gui_commit_check_pins endp
 
+; gui_body_begin(rcx = extra bytes for Save's history snapshot) -> 0 on success.
+; Keep the original body until both the mutation and the write have succeeded.
+gui_body_begin proc frame
+    FRAME_PROLOG 48
+    cmp     qword ptr [g_edit_backup], 0
+    jne     gbb_fail
+    cmp     qword ptr [g_body_ptr], 0
+    je      gbb_fail
+    add     rcx, VAULT_BODY_MAX
+    call    secmem_alloc
+    test    rax, rax
+    jz      gbb_fail
+    mov     rcx, rax
+    mov     rdx, qword ptr [g_body_ptr]
+    mov     qword ptr [g_edit_backup], rdx
+    mov     r8, qword ptr [g_body_len]
+    mov     qword ptr [g_edit_backup_len], r8
+    mov     qword ptr [g_body_ptr], rax
+    call    copy_bytes
+    xor     eax, eax
+    FRAME_EPILOG
+    ret
+gbb_fail:
+    mov     eax, 1
+    FRAME_EPILOG
+    ret
+gui_body_begin endp
+
+; gui_body_finish(ecx = result) -> same result. Zero commits, otherwise restore
+; the original body. Save handles its history snapshot before calling here.
+gui_body_finish proc frame
+    FRAME_PROLOG 48
+    mov     dword ptr [rbp-24], ecx
+    mov     rax, qword ptr [g_edit_backup]
+    test    ecx, ecx
+    jz      gbf_free
+    mov     rdx, qword ptr [g_body_ptr]
+    mov     qword ptr [g_body_ptr], rax
+    mov     rax, qword ptr [g_edit_backup_len]
+    mov     qword ptr [g_body_len], rax
+    mov     rax, rdx
+gbf_free:
+    mov     qword ptr [g_edit_backup], 0
+    mov     qword ptr [g_edit_backup_len], 0
+    mov     rcx, rax
+    mov     edx, VAULT_BODY_MAX
+    call    secmem_free
+    mov     eax, dword ptr [rbp-24]
+    FRAME_EPILOG
+    ret
+gui_body_finish endp
+
+; Add the selected template (edx = -1) or remove entry edx. Keep the selection
+; and editor until the operation has reached disk.
+gui_change_entry proc frame
+    FRAME_PROLOG 80
+    mov     qword ptr [rbp-24], rcx
+    mov     dword ptr [rbp-32], edx
+    xor     ecx, ecx
+    call    gui_body_begin
+    test    eax, eax
+    jnz     gce_nomem
+    mov     ecx, dword ptr [rbp-32]
+    cmp     ecx, -1
+    jne     gce_remove
+    call    vault_build_entry
+    jmp     gce_write
+gce_remove:
+    call    vault_remove_at
+gce_write:
+    test    eax, eax
+    jnz     gce_finish
+    call    vault_reseal
+gce_finish:
+    mov     ecx, eax
+    call    gui_body_finish
+    test    eax, eax
+    jz      gce_done
+    cmp     eax, EXIT_CHANGED
+    je      gce_reload
+    lea     rdx, [s_entryfail]
+    cmp     eax, EXIT_NOSPACE
+    jne     gce_warn
+    lea     rdx, [s_buildfull]
+    jmp     gce_warn
+gce_nomem:
+    lea     rdx, [s_editnomem]
+gce_warn:
+    WINCALL gui_msgbox, qword ptr [rbp-24], rdx, addr t_err, <MB_OK or MB_ICONWARNING>
+    jmp     gce_failed
+gce_reload:
+    mov     rcx, qword ptr [rbp-24]
+    call    gui_reload_safe
+gce_failed:
+    mov     eax, 1
+gce_done:
+    FRAME_EPILOG
+    ret
+gui_change_entry endp
+
 ; gui_commit(rcx = hdlg) - gather Title + rows into g_field_list and write the
 ;   record back (remove the old entry, rebuild via vault_build_entry, reseal).
 ;   Reselects the entry.  Refuses to save an empty title (keeps the old entry).
 gui_commit proc frame
     FRAME_PROLOG 96
     mov     qword ptr [rbp-24], rcx
-    mov     qword ptr [rbp-40], 0             ; original body (transaction not started)
+    mov     dword ptr [rbp-40], 0             ; transaction not started
     call    gui_trunc_refuse                  ; rcx = hdlg
     test    eax, eax
     jnz     gco_refused
@@ -10174,6 +10339,11 @@ gco_noext:
     call    gui_commit_check_pins
     test    eax, eax
     jnz     gco_done
+    mov     ecx, MAX_PWHIST*PWHIST_ENTRY
+    call    gui_body_begin
+    test    eax, eax
+    jnz     gco_allocerr
+    mov     dword ptr [rbp-40], 1
     mov     ecx, dword ptr [g_cur_idx]        ; preserve the original creation date
     call    vault_entry_ptr
     test    rax, rax
@@ -10181,21 +10351,6 @@ gco_noext:
     mov     rdx, qword ptr [rax+16]           ; original created FILETIME
     mov     qword ptr [g_carry_created], rdx
 gco_nocarry:
-    ; Build on a locked copy. A failed save must not replace the old entry in
-    ; memory or leave g_cur_idx pointing at its former neighbour on Retry.
-    mov     rcx, VAULT_BODY_MAX + MAX_PWHIST*PWHIST_ENTRY
-    call    secmem_alloc
-    test    rax, rax
-    jz      gco_allocerr
-    mov     rcx, rax
-    mov     rdx, qword ptr [g_body_ptr]
-    mov     qword ptr [rbp-40], rdx
-    mov     qword ptr [g_edit_backup], rdx
-    mov     r8, qword ptr [g_body_len]
-    mov     qword ptr [rbp-48], r8
-    mov     qword ptr [g_edit_backup_len], r8
-    mov     qword ptr [g_body_ptr], rax
-    call    copy_bytes
     ; Snapshot the history too, including full-capacity eviction. Repeated
     ; failed Saves must not append duplicate events or discard old history.
     mov     rcx, qword ptr [g_body_ptr]
@@ -10230,11 +10385,7 @@ gco_reseal:
     call    secure_zero
     mov     qword ptr [g_edit_history], 0
     xor     ecx, ecx
-    xchg    qword ptr [rbp-40], rcx
-    mov     qword ptr [g_edit_backup], 0
-    mov     qword ptr [g_edit_backup_len], 0
-    mov     rdx, VAULT_BODY_MAX
-    call    secmem_free
+    call    gui_body_finish
     mov     rcx, qword ptr [rbp-24]
     call    gui_poplist
     call    vault_last_user                     ; NOT count-1: a vault that gained its system
@@ -10316,12 +10467,13 @@ gui_commit endp
 gco_rollback proc frame
     FRAME_PROLOG 48
     mov     qword ptr [rbp-24], rcx
-    cmp     qword ptr [rcx-40], 0
+    cmp     dword ptr [rcx-40], 0
     je      gcrb_done
+    mov     dword ptr [rcx-40], 0
     cmp     qword ptr [g_edit_backup], 0
-    je      gcrb_clear_only
+    je      gcrb_done
     cmp     qword ptr [g_body_ptr], 0
-    je      gcrb_clear_only
+    je      gcrb_done
     lea     rcx, [g_pwhist]
     mov     rdx, qword ptr [g_edit_history]
     mov     r8d, MAX_PWHIST*PWHIST_ENTRY
@@ -10333,25 +10485,8 @@ gco_rollback proc frame
     mov     edx, MAX_PWHIST*PWHIST_ENTRY
     call    secure_zero
     mov     qword ptr [g_edit_history], 0
-    mov     rcx, qword ptr [g_body_ptr]
-    mov     r10, qword ptr [rbp-24]
-    mov     rax, qword ptr [r10-40]
-    mov     qword ptr [g_body_ptr], rax
-    mov     rax, qword ptr [r10-48]
-    mov     qword ptr [g_body_len], rax
-    mov     qword ptr [r10-40], 0
-    mov     qword ptr [g_edit_backup], 0
-    mov     qword ptr [g_edit_backup_len], 0
-    mov     rdx, VAULT_BODY_MAX
-    call    secmem_free
-    FRAME_EPILOG
-    ret
-gcrb_clear_only:
-    mov     r10, qword ptr [rbp-24]
-    mov     qword ptr [r10-40], 0
-    mov     qword ptr [g_edit_history], 0
-    mov     qword ptr [g_edit_backup], 0
-    mov     qword ptr [g_edit_backup_len], 0
+    mov     ecx, 1
+    call    gui_body_finish
 gcrb_done:
     FRAME_EPILOG
     ret
@@ -19216,6 +19351,95 @@ gui_tpm_label proc frame
     ret
 gui_tpm_label endp
 
+gui_key_labels proc frame
+    FRAME_PROLOG 48
+    lea     r8, [s_rsa_min]
+    cmp     dword ptr [g_tpm_min_bits], 2048
+    je      @F
+    lea     r8, [s_rsa_mid]
+    cmp     dword ptr [g_tpm_min_bits], 3072
+    je      @F
+    lea     r8, [s_rsa_max]
+@@: WINCALL SetDlgItemTextW, qword ptr [g_settings_hwnd], IDC_V_MRSA, r8
+    lea     r8, [s_hello_new]
+    cmp     dword ptr [g_hello_block], HELLO_NEW
+    je      @F
+    lea     r8, [s_hello_all]
+    cmp     dword ptr [g_hello_block], HELLO_STRICT
+    je      @F
+    lea     r8, [s_hello_compat]
+@@: WINCALL SetDlgItemTextW, qword ptr [g_settings_hwnd], IDC_V_MCURVE, r8
+    call    vault_tpm_allowed
+    lea     r8, [s_key_block]
+    cmp     eax, -1
+    je      gkl_show
+    lea     r8, [s_key_hint]
+    cmp     eax, TPM_MODE_HELLO
+    jne     gkl_show
+    call    vault_hello_profile
+    lea     r8, [s_key_legacy]
+    test    eax, eax
+    jz      gkl_show
+    lea     r8, [s_key_p256]
+    cmp     eax, 256
+    je      gkl_show
+    lea     r8, [s_key_rsa2048]
+    cmp     eax, 2048
+    je      gkl_show
+    lea     r8, [s_key_hint]
+gkl_show:
+    WINCALL SetDlgItemTextW, qword ptr [g_settings_hwnd], IDC_V_MKEYSTATE, r8
+    FRAME_EPILOG
+    ret
+gui_key_labels endp
+
+; Warn on every new RSA-2048 enrollment and once per process on existing TPM unlock.
+gui_warn_rsa2048 proc frame
+    FRAME_PROLOG 64
+    mov     qword ptr [rbp-24], rcx
+    call    vault_tpm_mode_get
+    cmp     edx, TPM_RSA_MIN
+    je      gwr_small
+    cmp     eax, TPM_MODE_HELLO
+    jne     gwr_done
+    call    vault_hello_profile
+    cmp     eax, 2048
+    jne     gwr_done
+    lea     rdx, [s_key_rsa2048]
+    jmp     gwr_show
+gwr_small:
+    lea     rdx, [s_rsa2048]
+gwr_show:
+    mov     dword ptr [g_rsa_warned], 1
+    WINCALL gui_msgbox, qword ptr [rbp-24], rdx, addr t_tpminfo, <MB_OK or MB_ICONWARNING>
+gwr_done:
+    FRAME_EPILOG
+    ret
+gui_warn_rsa2048 endp
+
+ifdef PROBE_IO
+public gui_rsa_warning_kat
+gui_rsa_warning_kat proc frame
+    FRAME_PROLOG 48
+    mov     dword ptr [g_sp_active], 1
+    mov     qword ptr [g_sp_lastmsg], 0
+    xor     ecx, ecx
+    call    gui_warn_rsa2048
+    mov     dword ptr [g_sp_active], 0
+    mov     dword ptr [g_rsa_warned], 0
+    call    vault_tpm_mode_get
+    xor     ecx, ecx
+    cmp     edx, TPM_RSA_MIN
+    jne     @F
+    lea     rcx, [s_rsa2048]
+@@: xor     eax, eax
+    cmp     rcx, qword ptr [g_sp_lastmsg]
+    sete    al
+    FRAME_EPILOG
+    ret
+gui_rsa_warning_kat endp
+endif
+
 ; gui_load_prefs() - load the persisted UI scheme + layout (clamped to range).
 gui_load_prefs proc frame
     FRAME_PROLOG 64
@@ -19476,17 +19700,33 @@ pt_loop:
     call    gui_hex16_to_ft                     ; rax = deletion FILETIME
     mov     r10, qword ptr [rbp-24]
     sub     r10, rax                            ; age in FILETIME units
+    jb      pt_loop                             ; future timestamps are not expired
     mov     rax, 25920000000000                 ; 30 days * 24h * 3600s * 1e7 (100ns)
     cmp     r10, rax
     jbe     pt_loop                             ; younger than 30 days -> keep
-    mov     ecx, dword ptr [rbp-40]             ; expired -> hard remove
+    cmp     dword ptr [rbp-32], 0               ; one transaction for the entire purge
+    jne     pt_remove
+    xor     ecx, ecx
+    call    gui_body_begin
+    test    eax, eax
+    jnz     pt_ret                              ; defer cleanup until next unlock
+pt_remove:
+    mov     ecx, dword ptr [rbp-40]
     call    vault_remove_at
+    test    eax, eax
+    jnz     pt_finish
     inc     dword ptr [rbp-32]
     jmp     pt_loop
 pt_done:
     cmp     dword ptr [rbp-32], 0
     je      pt_ret
     call    vault_reseal
+pt_finish:
+    mov     ecx, eax
+    call    gui_body_finish
+    test    eax, eax
+    jz      pt_ret
+    mov     dword ptr [rbp-32], 0
 pt_ret:
     mov     eax, dword ptr [rbp-32]
     FRAME_EPILOG
@@ -19724,6 +19964,38 @@ gtgh_no:
     ret
 gui_trash_glyph_hit endp
 
+; Favorite, Trash and Restore are immediate actions. On failure restore the
+; markers from the unchanged entry so a later Save cannot replay the action.
+gui_commit_marker proc frame
+    FRAME_PROLOG 64
+    mov     qword ptr [rbp-24], rcx
+    mov     eax, dword ptr [g_cur_idx]
+    mov     dword ptr [rbp-28], eax
+    mov     eax, dword ptr [g_dirty]
+    mov     dword ptr [rbp-32], eax
+    call    gui_commit
+    test    eax, eax
+    jz      gcm_done
+    cmp     qword ptr [g_body_ptr], 0
+    je      gcm_done
+    mov     ecx, dword ptr [rbp-28]
+    cmp     ecx, dword ptr [g_cur_idx]
+    jne     gcm_done                             ; reload invalidated the selection
+    call    gui_entry_is_deleted
+    mov     dword ptr [g_deleted_state], eax
+    mov     ecx, dword ptr [rbp-28]
+    call    gui_entry_is_fav
+    mov     dword ptr [g_fav_state], eax
+    mov     eax, dword ptr [rbp-32]
+    mov     dword ptr [g_dirty], eax
+    mov     rcx, qword ptr [rbp-24]
+    call    gui_update_fav_glyph
+    mov     eax, 1
+gcm_done:
+    FRAME_EPILOG
+    ret
+gui_commit_marker endp
+
 ; gui_restore_entry(rcx = hdlg, edx = vault index) - restore one trashed entry:
 ;   load it into the detail, clear its VF_DELETED marker, reseal, then refresh
 ;   the recover list (staying in recover mode).
@@ -19736,9 +20008,9 @@ gui_restore_entry proc frame
     call    gui_showdetail                      ; load the entry so gui_commit rebuilds it
     mov     dword ptr [g_deleted_state], 0       ; clear the deleted marker + reseal
     mov     rcx, qword ptr [rbp-24]
-    call    gui_commit
+    call    gui_commit_marker
     test    eax, eax
-    jnz     gre_fail
+    jnz     gre_done
     mov     dword ptr [g_cur_idx], -1            ; it left the trash: clear the detail
     mov     rcx, qword ptr [rbp-24]
     call    gui_rows_clear
@@ -19746,9 +20018,6 @@ gui_restore_entry proc frame
     call    gui_poplist                          ; refresh the recover list
     mov     rcx, qword ptr [rbp-24]
     call    gui_detail_clear                     ; empty the detail (no stale entry shown)
-    jmp     gre_done
-gre_fail:
-    mov     dword ptr [g_deleted_state], 1       ; not saved: it is still in the trash
 gre_done:
     FRAME_EPILOG
     ret
@@ -19758,6 +20027,14 @@ gui_restore_entry endp
 ;   Pops the new-entry template menu (redesign D4) at the cursor.
 gui_pick_template proc frame
     FRAME_PROLOG 128
+ifdef PROBE_IO
+    cmp     dword ptr [g_sp_active], 2
+    jne     @F
+    xor     eax, eax                            ; mutation probe chooses Login
+    FRAME_EPILOG
+    ret
+@@:
+endif
     mov     qword ptr [rbp-24], rcx
     WINCALL CreatePopupMenu
     mov     qword ptr [rbp-32], rax
@@ -20758,6 +21035,7 @@ gui_menu_open proc frame
     call    gui_settings_size                 ; cover the client area, then show
     WINCALL ShowWindow, qword ptr [g_settings_hwnd], SW_SHOW
     call    gui_settings_populate             ; every row: value + HKLM gating
+    call    gui_key_labels
     call    gui_hotkey_label                  ; show the live summon combo on its button
     call    gui_backdrop_label                ; ... and the GPU backdrop mode
     call    gui_tpm_label                     ; ... and the TPM Unlock mode caption
@@ -20814,6 +21092,10 @@ gui_menu_toggle endp
 gui_menu_save proc frame
     FRAME_PROLOG 80
     mov     qword ptr [rbp-24], rcx           ; the VAULT window (timers + modal owner)
+    mov     eax, dword ptr [g_tpm_min_bits]
+    mov     dword ptr [rbp-40], eax
+    mov     eax, dword ptr [g_hello_block]
+    mov     dword ptr [rbp-44], eax
     call    gui_settings_store                ; every row: clamp, store, persist
     ; Enforce lower bounds on PinMinLen [PIN_MINLEN_MIN..PIN_MINLEN_MAX] and TpmPinMaxAttempts [1..20]
     cmp     dword ptr [g_cfg_pinminlen], PIN_MINLEN_MIN
@@ -20833,6 +21115,18 @@ msv_tries_ok:
     WINCALL KillTimer, qword ptr [rbp-24], IDLE_TIMER   ; re-arm the poll (auto-lock +
     WINCALL SetTimer, qword ptr [rbp-24], IDLE_TIMER, IDLE_POLL_MS, 0   ;   C8.4).
 msv_tpm:
+    call    gui_load_key_policy               ; verify storage before enrolling
+    mov     eax, dword ptr [rbp-40]
+    cmp     eax, dword ptr [g_tpm_min_bits]
+    jne     msv_policy_fail
+    mov     eax, dword ptr [rbp-44]
+    cmp     eax, dword ptr [g_hello_block]
+    je      msv_policy_ok
+msv_policy_fail:
+    call    gui_load_policy                   ; discard pending mode change too
+    WINCALL gui_msgbox, qword ptr [rbp-24], addr s_policy_save, addr t_tpminfo, <MB_OK or MB_ICONWARNING>
+    jmp     msv_done
+msv_policy_ok:
     cmp     dword ptr [g_tpm_present], 0
     je      msv_done                        ; no TPM -> nothing to enrol/forget
     call    vault_tpm_has
@@ -20904,12 +21198,20 @@ msv_tpm_revert:
 msv_tpm_persist:
     call    gui_tpm_label
     cmp     dword ptr [g_tpm_lock], 0
-    jne     msv_done
+    jne     msv_tpm_warn
     WINCALL cfg_set_dword_hkcu, addr wv_tpmmode, dword ptr [g_tpm_want]
     xor     edx, edx
     cmp     dword ptr [g_tpm_want], 0
     setne   dl
     WINCALL cfg_set_dword_hkcu, addr wv_tpm, edx
+msv_tpm_warn:
+    mov     eax, dword ptr [g_tpm_want]
+    test    eax, eax
+    jz      msv_done
+    cmp     eax, dword ptr [rbp-36]             ; unchanged or canceled
+    je      msv_done
+    mov     rcx, qword ptr [rbp-24]
+    call    gui_warn_rsa2048
 msv_done:
     FRAME_EPILOG
     ret
@@ -21749,6 +22051,7 @@ vp_init:
     mov     rcx, qword ptr [rbp-8]
     call    gui_apply_layout
     mov     dword ptr [g_cur_idx], -1         ; no entry selected yet
+    mov     dword ptr [g_new_pending], 0      ; no placeholder from a previous window
     mov     dword ptr [g_colorpw_row], -1
     mov     dword ptr [g_dirty], 0
     mov     dword ptr [g_loading], 0
@@ -21897,6 +22200,10 @@ vp_cmd_fixed:
     je      vp_fav
     cmp     eax, IDC_V_ICON                      ; edit-mode icon button -> picker
     je      vp_iconpick
+    cmp     eax, IDC_V_MRSA
+    je      vp_mrsa
+    cmp     eax, IDC_V_MCURVE
+    je      vp_mcurve
     cmp     eax, IDC_V_MTPMINFO
     je      vp_tpminfo
     cmp     eax, IDC_V_MTPM
@@ -21925,6 +22232,32 @@ vp_esc:
     cmp     dword ptr [g_new_pending], 0     ; Escape on a just-added placeholder
     jne     ve_discard_new                   ;   discards it rather than locking
     jmp     vp_lock_req
+vp_mrsa:
+    cmp     dword ptr [g_menu_open], 0
+    je      vp_handled
+    cmp     dword ptr [g_rsa_lock], 0
+    jne     vp_handled
+    add     dword ptr [g_tpm_min_bits], 1024
+    cmp     dword ptr [g_tpm_min_bits], 4096
+    jbe     @F
+    mov     dword ptr [g_tpm_min_bits], 2048
+@@: call    gui_key_labels
+    mov     ecx, IDC_V_MRSA
+    call    gui_inval_setting
+    jmp     vp_handled
+vp_mcurve:
+    cmp     dword ptr [g_menu_open], 0
+    je      vp_handled
+    cmp     dword ptr [g_curve_lock], 0
+    jne     vp_handled
+    inc     dword ptr [g_hello_block]
+    cmp     dword ptr [g_hello_block], HELLO_STRICT
+    jbe     @F
+    mov     dword ptr [g_hello_block], HELLO_COMPAT
+@@: call    gui_key_labels
+    mov     ecx, IDC_V_MCURVE
+    call    gui_inval_setting
+    jmp     vp_handled
 vp_mtpm:
     cmp     dword ptr [g_tpm_present], 0       ; disabled with no TPM hardware
     je      vp_handled
@@ -22246,7 +22579,7 @@ vp_fav_toggle:
 @@: mov     rcx, qword ptr [rbp-8]
     call    gui_update_fav_glyph
     mov     rcx, qword ptr [rbp-8]               ; persist immediately
-    call    gui_commit
+    call    gui_commit_marker
     jmp     vp_handled
 vp_tpminfo:
     WINCALL gui_msgbox, qword ptr [rbp-8], addr m_tpminfo, addr t_tpminfo, \
@@ -22412,9 +22745,6 @@ vp_gen_standalone:
 vp_add:
     cmp     dword ptr [g_readonly], 0           ; E9: no new entry in read-only mode
     jne     vp_handled
-    ; adding a new entry discards any unsaved inline edits to the current one
-    ; (edits are only persisted by an explicit Save)
-    mov     dword ptr [g_dirty], 0
     mov     rcx, qword ptr [rbp-8]            ; choose a template (Login/Card/Identity/Note)
     call    gui_pick_template
     cmp     qword ptr [g_body_ptr], 0
@@ -22423,11 +22753,11 @@ vp_add:
     je      vp_handled                       ; menu cancelled -> no new entry
     mov     edx, eax                         ; build the field list from the template
     call    gui_build_template
-va_build:
-    call    vault_build_entry
+    mov     rcx, qword ptr [rbp-8]
+    mov     edx, -1
+    call    gui_change_entry
     test    eax, eax
     jnz     vp_handled
-    call    vault_reseal
     mov     rcx, qword ptr [rbp-8]
     call    gui_poplist
     call    vault_last_user                   ; NOT count-1 (see gui_commit)
@@ -22483,9 +22813,9 @@ vp_edit:
 ve_save:
     ; Cancel / pencil-off: discard any unsaved inline edits (edits are only
     ; persisted by an explicit Save) and return to view mode.
-    mov     dword ptr [g_dirty], 0
     cmp     dword ptr [g_new_pending], 0     ; cancelling a just-added placeholder?
     jne     ve_discard_new                   ;   -> delete it instead of reloading
+    mov     dword ptr [g_dirty], 0
     mov     rcx, qword ptr [rbp-8]
     call    gui_freeze
     cmp     dword ptr [g_cur_idx], 0
@@ -22504,10 +22834,15 @@ ve_view:
 ve_discard_new:
     ; the user cancelled straight out of a freshly-added entry: delete the
     ; "New entry" placeholder rather than leaving an empty record behind.
+    mov     edx, dword ptr [g_cur_idx]
+    test    edx, edx
+    js      vp_handled
+    mov     rcx, qword ptr [rbp-8]
+    call    gui_change_entry
+    test    eax, eax
+    jnz     vp_handled
+    mov     dword ptr [g_dirty], 0
     mov     dword ptr [g_new_pending], 0
-    mov     ecx, dword ptr [g_cur_idx]
-    call    vault_remove_at
-    call    vault_reseal
     mov     rcx, qword ptr [rbp-8]
     call    gui_poplist
     WINCALL SetDlgItemTextW, qword ptr [rbp-8], IDC_V_TITLE, 0
@@ -22588,7 +22923,7 @@ vp_remove:
     mov     dword ptr [g_deleted_state], 1   ; soft-delete: mark VF_DELETED + reseal
     call    gui_set_deleted_now
     mov     rcx, qword ptr [rbp-8]
-    call    gui_commit
+    call    gui_commit_marker
     test    eax, eax
     jnz     vp_handled
     jmp     vpr_teardown
@@ -22600,9 +22935,11 @@ vpr_forever:
     jl      vp_handled
     cmp     eax, IDYES
     jne     vp_handled
-    mov     ecx, dword ptr [g_cur_idx]
-    call    vault_remove_at
-    call    vault_reseal
+    mov     rcx, qword ptr [rbp-8]
+    mov     edx, dword ptr [g_cur_idx]
+    call    gui_change_entry
+    test    eax, eax
+    jnz     vp_handled
 vpr_teardown:
     mov     rcx, qword ptr [rbp-8]
     call    gui_poplist
@@ -22720,6 +23057,28 @@ vault_proc endp
 ; gui_main - GUI front-end: unlock dialog, then the vault dialog, looping back
 ;   to the unlock screen when the vault is locked.
 ; =============================================================================
+; Load user preferences, locking each control when set by machine policy.
+ifdef PROBE_IO
+public gui_load_key_policy, g_rsa_lock, g_curve_lock
+endif
+gui_load_key_policy proc frame
+    FRAME_PROLOG 48
+    WINCALL cfg_get_dword_checked, addr wv_rsamin, 2048, addr g_rsa_lock, 4096
+    cmp     eax, 2048
+    je      @F
+    cmp     eax, 3072
+    je      @F
+    mov     eax, 4096
+@@: mov     dword ptr [g_tpm_min_bits], eax
+    WINCALL cfg_get_dword_checked, addr wv_blockp256, HELLO_NEW, addr g_curve_lock, HELLO_STRICT
+    cmp     eax, HELLO_STRICT
+    jbe     @F
+    mov     eax, HELLO_STRICT
+@@: mov     dword ptr [g_hello_block], eax
+    FRAME_EPILOG
+    ret
+gui_load_key_policy endp
+
 ; gui_load_policy() - load the password policy into g_cfg_pwminlen /
 ;   g_cfg_pwminclasses (HKLM policy wins, then HKCU, then 12 / 3) and record
 ;   whether each came from HKLM (locked).
@@ -22783,6 +23142,7 @@ gui_load_policy proc frame
     jbe     @F
     mov     eax, TPM_PIN_TRIES_MAX
 @@: mov     dword ptr [g_tpm_pin_max], eax
+    call    gui_load_key_policy
     ; TpmMinMode: strictly HKLM-only floor (0..3; A3-02: corrupt HKLM fails closed to 3)
     WINCALL cfg_get_dword_hklm_fc, addr wv_tpmminmode, 0, TPM_MODE_HELLO
     cmp     eax, TPM_MODE_HELLO
@@ -23239,7 +23599,7 @@ ccm_tpm_alone:
     mov     dword ptr [g_tpm_last_err], 0
     call    vault_tpm_remember
     test    eax, eax
-    jnz     ccm_done
+    jnz     ccm_enrolled
     mov     dword ptr [g_tpm_want], 0
     xor     ecx, ecx
     call    gui_tpm_err_msg
@@ -23253,19 +23613,23 @@ ccm_tpm_pin:
     mov     rcx, qword ptr [rbp-24]
     call    gui_pin_set_modal
     test    eax, eax
-    jnz     ccm_done
+    jnz     ccm_enrolled
     mov     dword ptr [g_tpm_want], 0
     jmp     ccm_done
 ccm_tpm_hello:
     mov     dword ptr [g_tpm_last_err], 0
     call    vault_tpm_enroll_hello
     test    eax, eax
-    jnz     ccm_done
+    jnz     ccm_enrolled
     mov     dword ptr [g_tpm_want], 0
     lea     rcx, [s_hello_fail]
     call    gui_tpm_err_msg
     WINCALL gui_msgbox, qword ptr [rbp-24], rax, addr t_tpminfo, \
             <MB_OK or MB_ICONWARNING>
+    jmp     ccm_done
+ccm_enrolled:
+    mov     rcx, qword ptr [rbp-24]
+    call    gui_warn_rsa2048
     jmp     ccm_done
 ccm_sysfail:
     call    vault_lock                       ; do not hand back a half-built vault
@@ -29256,6 +29620,9 @@ go_begin:
     jne     go_done
     lfence                                       ; A8-01: ARM64 acquire barrier (dmb ish)
     mov     dword ptr [g_showing], 1
+    ; Read current policy on every open. Auto-lock may have discarded an
+    ; uncommitted Settings edit, or an administrator may have raised the floor.
+    call    gui_load_key_policy
     ; A4-05: poll g_ipc_evt via tray timer while modal dialogs (DLG_VAULT etc.) own
     ; the message loop so second-instance .vordr hand-offs work while unlocked (0 timers in tray).
     cmp     qword ptr [g_trayhwnd], 0
@@ -29285,10 +29652,14 @@ go_nopreload:
     je      go_askpw
     cmp     dword ptr [g_vpath_set], 0
     je      go_askpw
-    call    vault_tpm_has
+    call    vault_tpm_allowed
     test    eax, eax
     jz      go_askpw
-    call    vault_tpm_mode_get
+    cmp     eax, -1
+    jne     @F
+    WINCALL gui_msgbox, qword ptr [rbp-24], addr s_key_block, addr t_tpminfo, <MB_OK or MB_ICONWARNING>
+    jmp     go_askpw
+@@:
     mov     dword ptr [rbp-40], eax          ; blob's actual enrolled mode
     cmp     eax, dword ptr [g_tpm_minmode]   ; enforce HKLM TpmMinMode floor
     jb      go_askpw
@@ -29369,7 +29740,11 @@ go_tpm_unlocked:
     call    vault_lock
     jmp     go_reset
 go_tpm_ok:
-    call    gui_pwremind                    ; C9: remind periodically under TPM Unlock
+    cmp     dword ptr [g_rsa_warned], 0
+    jne     @F
+    mov     rcx, qword ptr [rbp-24]
+    call    gui_warn_rsa2048
+@@: call    gui_pwremind                    ; C9: remind periodically under TPM Unlock
     cmp     dword ptr [g_secdesk_orphans], 0 ; A6-03: never enter DLG_VAULT while orphan pw_check runs
     jne     go_reset
     lfence                                   ; A8-01: ARM64 acquire barrier before reading g_body_ptr
@@ -30255,6 +30630,13 @@ ifdef PROBE_IO
     inc     dword ptr [g_sp_messages]
     mov     qword ptr [g_sp_lastmsg], rdx       ; which one: probes assert on it
     mov     eax, IDNO                       ; regression probes never need user interaction
+    cmp     dword ptr [g_sp_active], 2
+    jne     @F
+    lea     r10, [t_trash]                  ; only the mutation probe confirms Trash
+    cmp     rdx, r10
+    jne     @F
+    mov     eax, IDYES
+@@:
     FRAME_EPILOG
     ret
 gmb_normal:
@@ -31506,6 +31888,175 @@ gsp_fail:
     ret
 gui_save_probe endp
 
+CSTR mutp_ok, "mutations: PASS (Trash, Favorite, New, Cancel, label limit, purge, retry and reload)",13,10
+CSTR mutp_bad, "mutations: FAIL at check "
+align 2
+mutp_label dw LBL_MAXCH dup (65),0
+mutp_prior dw 100 dup (66),0
+WSTR mutp_old, <0000000000000001>
+WSTR mutp_future, <7FFFFFFFFFFFFFFF>
+
+; Drive the real commands on layoutkat's synthetic vault. A held write lock
+; makes writes fail without changing the file on disk.
+gui_mutation_probe proc frame
+    FRAME_PROLOG 96
+    mov     qword ptr [rbp-24], rcx
+    mov     dword ptr [g_sp_active], 2
+    mov     dword ptr [g_sp_messages], 0
+    mov     dword ptr [rbp-32], 1
+    mov     eax, dword ptr [g_fav_state]
+    mov     dword ptr [rbp-36], eax
+    call    vault_lock_acquire
+    test    eax, eax
+    jz      mutp_fail
+    WINCALL SendMessageW, qword ptr [rbp-24], WM_COMMAND, IDC_V_REMOVE, 0
+    cmp     dword ptr [g_sp_messages], 2         ; confirmation and busy warning
+    jne     mutp_release
+    cmp     dword ptr [g_deleted_state], 0
+    jne     mutp_release
+    mov     dword ptr [rbp-32], 2
+    WINCALL SendMessageW, qword ptr [rbp-24], WM_COMMAND, IDC_V_FAV, 0
+    call    vault_lock_release
+    mov     eax, dword ptr [rbp-36]
+    cmp     dword ptr [g_fav_state], eax
+    jne     mutp_fail
+    cmp     dword ptr [g_dirty], 0
+    jne     mutp_fail
+    ; A subsequent successful Favorite must not apply the failed deletion.
+    mov     dword ptr [rbp-32], 3
+    WINCALL SendMessageW, qword ptr [rbp-24], WM_COMMAND, IDC_V_FAV, 0
+    call    vault_reload
+    test    eax, eax
+    jnz     mutp_fail
+    mov     ecx, dword ptr [g_cur_idx]
+    call    gui_entry_is_deleted
+    test    eax, eax
+    jnz     mutp_fail
+    mov     ecx, dword ptr [g_cur_idx]
+    call    gui_entry_is_fav
+    cmp     eax, dword ptr [rbp-36]
+    je      mutp_fail
+    mov     dword ptr [rbp-32], 4
+    call    vault_count
+    mov     dword ptr [rbp-40], eax
+    call    vault_lock_acquire
+    test    eax, eax
+    jz      mutp_fail
+    WINCALL SendMessageW, qword ptr [rbp-24], WM_COMMAND, IDC_V_ADD, 0
+    call    vault_lock_release
+    call    vault_count
+    cmp     eax, dword ptr [rbp-40]
+    jne     mutp_fail
+    cmp     dword ptr [g_new_pending], 0
+    jne     mutp_fail
+    mov     dword ptr [rbp-32], 5
+    WINCALL SendMessageW, qword ptr [rbp-24], WM_COMMAND, IDC_V_ADD, 0
+    cmp     dword ptr [g_new_pending], 1
+    jne     mutp_fail
+    ; Reuse the label pool with a different boundary between two labels.
+    WINCALL SetWindowTextW, qword ptr [g_fields+FD_HANDLES+DS_LABEL*8], addr mutp_prior
+    WINCALL SetWindowTextW, qword ptr [g_fields+DESCSZ+FD_HANDLES+DS_LABEL*8], addr mutp_prior
+    WINCALL gui_gather, qword ptr [rbp-24]
+    cmp     word ptr [g_lblblob+LBL_MAXCH*2], 66
+    jne     mutp_fail
+    WINCALL SetWindowTextW, qword ptr [g_fields+FD_HANDLES+DS_LABEL*8], addr mutp_label
+    WINCALL SetWindowTextW, qword ptr [g_fields+DESCSZ+FD_HANDLES+DS_LABEL*8], addr gp_val_w
+    WINCALL gui_gather, qword ptr [rbp-24]
+    WINCALL gui_wstr_eq, qword ptr [g_field_list+24+8], addr mutp_label
+    test    eax, eax
+    jz      mutp_fail
+    mov     dword ptr [rbp-32], 6
+    mov     dword ptr [g_sp_messages], 0
+    call    vault_lock_acquire
+    test    eax, eax
+    jz      mutp_fail
+    WINCALL SendMessageW, qword ptr [rbp-24], WM_COMMAND, IDC_V_CANCEL, 0
+    call    vault_lock_release
+    cmp     dword ptr [g_sp_messages], 1
+    jne     mutp_fail
+    cmp     dword ptr [g_new_pending], 1
+    jne     mutp_fail
+    cmp     dword ptr [g_editmode], 1
+    jne     mutp_fail
+    call    vault_count
+    dec     eax
+    cmp     eax, dword ptr [rbp-40]
+    jne     mutp_fail
+    mov     dword ptr [rbp-32], 7
+    WINCALL SendMessageW, qword ptr [rbp-24], WM_COMMAND, IDC_V_CANCEL, 0
+    cmp     dword ptr [g_new_pending], 0
+    jne     mutp_fail
+    call    vault_reload
+    test    eax, eax
+    jnz     mutp_fail
+    call    vault_count
+    cmp     eax, dword ptr [rbp-40]
+    jne     mutp_fail
+    ; Add two Trash entries to the synthetic vault. A failed purge must keep
+    ; both. A successful retry removes only the expired entry, even with skew.
+    mov     dword ptr [rbp-32], 8
+    mov     edx, 4                            ; blank template
+    call    gui_build_template
+    mov     qword ptr [g_field_list+24], VF_DELETED
+    mov     qword ptr [g_field_list+32], 0
+    lea     rax, [mutp_old]
+    mov     qword ptr [g_field_list+40], rax
+    mov     dword ptr [g_field_n], 2
+    call    vault_build_entry
+    test    eax, eax
+    jnz     mutp_fail
+    lea     rax, [mutp_future]
+    mov     qword ptr [g_field_list+40], rax
+    call    vault_build_entry
+    test    eax, eax
+    jnz     mutp_fail
+    call    vault_reseal
+    test    eax, eax
+    jnz     mutp_fail
+    call    vault_lock_acquire
+    test    eax, eax
+    jz      mutp_fail
+    call    gui_purge_trash
+    test    eax, eax
+    jnz     mutp_release
+    call    vault_lock_release
+    call    vault_count
+    sub     eax, 2
+    cmp     eax, dword ptr [rbp-40]
+    jne     mutp_fail
+    mov     dword ptr [rbp-32], 9
+    call    gui_purge_trash
+    cmp     eax, 1
+    jne     mutp_fail
+    call    vault_reload
+    test    eax, eax
+    jnz     mutp_fail
+    call    vault_last_user
+    mov     edx, eax
+    mov     rcx, qword ptr [rbp-24]
+    call    gui_change_entry                  ; remove the remaining test entry
+    test    eax, eax
+    jnz     mutp_fail
+    call    vault_count
+    cmp     eax, dword ptr [rbp-40]
+    jne     mutp_fail
+    mov     dword ptr [g_sp_active], 0
+    WINCALL print_a, addr mutp_ok, mutp_ok_len
+    xor     eax, eax
+    FRAME_EPILOG
+    ret
+mutp_release:
+    call    vault_lock_release
+mutp_fail:
+    mov     dword ptr [g_sp_active], 0
+    WINCALL print_a, addr mutp_bad, mutp_bad_len
+    WINCALL print_u64, dword ptr [rbp-32]
+    WINCALL print_a, addr lp_nl, lp_nl_len
+    mov     eax, 1
+    FRAME_EPILOG
+    ret
+gui_mutation_probe endp
+
 .data
 WSTR lp_pin_good, <739284>
 WSTR lp_pin_triv, <123456>
@@ -31691,6 +32242,9 @@ gui_layout_probe proc frame
     add     dword ptr [g_lp_bad], eax
     mov     rcx, qword ptr [rbp-32]
     call    gui_guard_probe
+    add     dword ptr [g_lp_bad], eax
+    mov     rcx, qword ptr [rbp-32]
+    call    gui_mutation_probe
     add     dword ptr [g_lp_bad], eax
     WINCALL DestroyWindow, qword ptr [rbp-32]
     call    lp_pump

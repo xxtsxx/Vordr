@@ -8,4 +8,5 @@ EXPORTS
     NCryptFreeObject
     NCryptOpenKey
     NCryptOpenStorageProvider
+    NCryptGetProperty
     NCryptSetProperty

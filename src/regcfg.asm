@@ -816,8 +816,16 @@ reg_query_dw endp
 ;   fail closed (*locked=1, return safe default, NEVER consult HKCU).
 ; ===========================================================================
 public cfg_get_dword
-cfg_get_dword proc frame
+cfg_get_dword proc
+    mov     r9d, edx
+    jmp     cfg_get_dword_checked
+cfg_get_dword endp
+
+; As above, with a separate fallback for corrupt values (r9d).
+public cfg_get_dword_checked
+cfg_get_dword_checked proc frame
     FRAME_PROLOG 64
+    mov     dword ptr [rbp-44], r9d
     mov     qword ptr [rbp-24], rcx          ; value name
     mov     dword ptr [rbp-32], edx          ; default
     mov     qword ptr [rbp-40], r8           ; *locked
@@ -841,9 +849,9 @@ cgd_hklm_val:
 cgd_hklm_bad:
     mov     rax, qword ptr [rbp-40]
     test    rax, rax
-    jz      cgd_def
+    jz      cgd_bad
     mov     dword ptr [rax], 1               ; locked = 1 (do NOT fall back to HKCU)
-    jmp     cgd_def
+    jmp     cgd_bad
 cgd_hkcu:
     mov     rax, qword ptr [rbp-40]
     test    rax, rax
@@ -854,16 +862,22 @@ cgd_hkcu_q:
     mov     rdx, qword ptr [rbp-24]
     lea     r8, [g_cfg_dw]
     call    reg_query_dw
+    cmp     eax, -1
+    je      cgd_bad
     cmp     eax, 1
     jne     cgd_def
     mov     eax, dword ptr [g_cfg_dw]
+    FRAME_EPILOG
+    ret
+cgd_bad:
+    mov     eax, dword ptr [rbp-44]
     FRAME_EPILOG
     ret
 cgd_def:
     mov     eax, dword ptr [rbp-32]
     FRAME_EPILOG
     ret
-cfg_get_dword endp
+cfg_get_dword_checked endp
 
 ; ===========================================================================
 ; cfg_get_dword_hklm(rcx=value name, edx=default) -> eax = value.
@@ -1573,7 +1587,7 @@ extern cfg_in_set:proc
 extern print_a:proc
 
 .data
-CSTR plk_ok,  "polkat: PASS (HKLM folder-template allowlist, fail-closed lock, cfg_in_set r8)",13,10
+CSTR plk_ok,  "polkat: PASS (HKLM folder-template allowlist, fail-closed lock, RSA and Hello policies, cfg_in_set r8)",13,10
 CSTR plk_bad, "polkat: FAIL",13,10
 WSTR plk_subm, <PolHklm>
 align 2
@@ -1592,9 +1606,17 @@ WSTR plk_ptriv,<PinRejectTrivial>
 WSTR plk_tmode,<TpmUnlockMode>
 WSTR plk_tmin, <TpmMinMode>
 WSTR plk_ttry, <TpmPinMaxAttempts>
+WSTR plk_rsa,  <TpmMinRsaBits>
+WSTR plk_curve,<HelloBlockP256>
+extern gui_load_key_policy:proc
+extern g_tpm_min_bits:dword
+extern g_hello_block:dword
+extern g_rsa_lock:dword
+extern g_curve_lock:dword
 WSTR plk_zero, <0>
 PLK_ZERO_CB equ 4
 align 4
+plk_rsa3072 dd 3072
 plk_dw99    dd 99
 plk_dw1     dd 1
 plk_dw2     dd 2
@@ -1783,17 +1805,53 @@ cmd_polkat proc frame
     cmp     eax, TPM_PIN_TRIES_DEF
     jne     plk_clean
 
+    ; Crypto settings use ordinary defaults only when absent. Check user
+    ; preferences, admin locks, and corrupt values on the isolated handles.
+    call    gui_load_key_policy
+    cmp     dword ptr [g_tpm_min_bits], 2048
+    jne     plk_clean
+    cmp     dword ptr [g_hello_block], HELLO_NEW
+    jne     plk_clean
+    WINCALL RegSetValueExW, qword ptr [rbp-40], addr plk_rsa, 0, REG_DWORD, addr plk_rsa3072, 4
+    WINCALL RegSetValueExW, qword ptr [rbp-40], addr plk_curve, 0, REG_DWORD, addr plk_dw2, 4
+    call    gui_load_key_policy
+    cmp     dword ptr [g_tpm_min_bits], 3072
+    jne     plk_clean
+    cmp     dword ptr [g_hello_block], HELLO_STRICT
+    jne     plk_clean
+    cmp     dword ptr [g_rsa_lock], 0
+    jne     plk_clean
+    WINCALL RegSetValueExW, qword ptr [rbp-32], addr plk_rsa, 0, REG_SZ, addr plk_zero, PLK_ZERO_CB
+    WINCALL RegSetValueExW, qword ptr [rbp-32], addr plk_curve, 0, REG_DWORD, addr plk_dw1, 4
+    call    gui_load_key_policy
+    cmp     dword ptr [g_tpm_min_bits], 4096
+    jne     plk_clean
+    cmp     dword ptr [g_hello_block], HELLO_NEW
+    jne     plk_clean
+    cmp     dword ptr [g_rsa_lock], 1
+    jne     plk_clean
+    cmp     dword ptr [g_curve_lock], 1
+    jne     plk_clean
+    WINCALL RegSetValueExW, qword ptr [rbp-32], addr plk_curve, 0, REG_DWORD, addr plk_dw99, 4
+    call    gui_load_key_policy
+    cmp     dword ptr [g_hello_block], HELLO_STRICT
+    jne     plk_clean
+
     ; Clean up values + handles and restore g_hklm
     WINCALL RegDeleteValueW, qword ptr [rbp-32], addr cfg_value
     WINCALL RegDeleteValueW, qword ptr [rbp-32], addr plk_clip
     WINCALL RegDeleteValueW, qword ptr [rbp-32], addr plk_unc
     WINCALL RegDeleteValueW, qword ptr [rbp-32], addr plk_pmin
     WINCALL RegDeleteValueW, qword ptr [rbp-32], addr plk_tmin
+    WINCALL RegDeleteValueW, qword ptr [rbp-32], addr plk_curve
+    WINCALL RegDeleteValueW, qword ptr [rbp-32], addr plk_rsa
     WINCALL RegDeleteValueW, qword ptr [rbp-40], addr cfg_value
     WINCALL RegDeleteValueW, qword ptr [rbp-40], addr plk_clip
     WINCALL RegDeleteValueW, qword ptr [rbp-40], addr plk_unc
     WINCALL RegDeleteValueW, qword ptr [rbp-40], addr plk_pmin
     WINCALL RegDeleteValueW, qword ptr [rbp-40], addr plk_tmin
+    WINCALL RegDeleteValueW, qword ptr [rbp-40], addr plk_curve
+    WINCALL RegDeleteValueW, qword ptr [rbp-40], addr plk_rsa
     WINCALL RegCloseKey, qword ptr [rbp-40]
     WINCALL RegCloseKey, qword ptr [rbp-32]
     WINCALL RegCloseKey, qword ptr [rbp-24]
@@ -1814,6 +1872,8 @@ plk_clean:
     WINCALL RegDeleteValueW, qword ptr [rbp-40], addr plk_unc
     WINCALL RegDeleteValueW, qword ptr [rbp-40], addr plk_pmin
     WINCALL RegDeleteValueW, qword ptr [rbp-40], addr plk_tmin
+    WINCALL RegDeleteValueW, qword ptr [rbp-40], addr plk_curve
+    WINCALL RegDeleteValueW, qword ptr [rbp-40], addr plk_rsa
     WINCALL RegCloseKey, qword ptr [rbp-40]
 @@: cmp     qword ptr [rbp-32], 0
     je      @F
@@ -1822,6 +1882,8 @@ plk_clean:
     WINCALL RegDeleteValueW, qword ptr [rbp-32], addr plk_unc
     WINCALL RegDeleteValueW, qword ptr [rbp-32], addr plk_pmin
     WINCALL RegDeleteValueW, qword ptr [rbp-32], addr plk_tmin
+    WINCALL RegDeleteValueW, qword ptr [rbp-32], addr plk_curve
+    WINCALL RegDeleteValueW, qword ptr [rbp-32], addr plk_rsa
     WINCALL RegCloseKey, qword ptr [rbp-32]
 @@: cmp     qword ptr [rbp-24], 0
     je      @F

@@ -76,9 +76,9 @@ unlock or a request to replace the configured vault.
 Tests keep away from the user's own Vordr. A `probeio`/`dbg` build remaps
 HKEY_CURRENT_USER for its whole process onto `HKCU\Software\VordrGuiTest\<name>`:
 
-- every probe verb (`seedtest`, `bktest`, `vopen` ...) runs under the name `cli`,
-  so their saves' rollback counters no longer land in the real
-  `HKCU\SOFTWARE\Vordr\Rollback`;
+- probe verbs (`seedtest`, `bktest`, `vopen` ...) default to the name `cli`.
+  The test driver assigns a unique `run-<GUID>` key to its probes and removes
+  that key when the run finishes.
 - `Start-VordrTest` sets `VORDR_TEST_HKCU=<name>` for a GUI instance, which also
   skips the single-instance hand-off, the global hotkey, the TPM and the secure
   desktop, and logs to `%TEMP%\vordr_guitest.log`;
@@ -105,10 +105,10 @@ set was made.
 
 ## Full test gate: read before running
 
-**Run the full gate on a development machine or disposable VM with no real vault
-open.** `tests\run_all.cmd` forcibly stops processes named `vordr.exe`,
-recreates `%TEMP%\vordr_runall`, overwrites build outputs, and replaces matching
-MSI outputs in `bin\`. Do not run it during an editing or preview session.
+**Run the full gate in a dedicated development checkout.** The gate overwrites
+build outputs and replaces matching MSI files in `bin\`. It leaves running Vordr
+instances alone. Close any instance running from this checkout before testing
+so the linker can replace its executable.
 
 ```bat
 tests\run_all.cmd
@@ -121,7 +121,8 @@ machines can skip stage 6, and headless build servers without an interactive des
 skip `layoutkat` (`0xE0F2`) and cursor-movement checks in `guitest.ps1`. Always inspect
 the stage output alongside the summary table.
 
-Logs are under `%TEMP%\vordr_runall`. The script rebuilds a normal executable
+Each run prints its own log directory under `%TEMP%\vordr_runall`.
+The script rebuilds a normal executable
 after the probe stage; release preparation must separately build the exact
 reproducible artifact intended for publication.
 

@@ -21,7 +21,7 @@
          no elevation is needed.
 
     Usage:  powershell -ExecutionPolicy Bypass -File tools\verify_msi.ps1 `
-                       [-Msi bin\vordr-1.1.1.msi]
+                       [-Msi bin\vordr-1.1.2.msi]
     Exit code 0 = all checks passed.
 #>
 [CmdletBinding()]

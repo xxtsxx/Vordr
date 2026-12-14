@@ -196,6 +196,34 @@ against kernel-level or `SYSTEM`/admin attackers.
 - **TPM + Hello:** requires both this PC's TPM key and Windows Hello (face, fingerprint,
   or Windows Hello PIN).
 
+#### Key settings
+
+**Minimum RSA key size** sets a floor for TPM wrapping keys and RSA signing keys
+created by Windows Hello. The default is **2048 bits**. Vordr requests RSA-4096
+first, then RSA-3072, then RSA-2048 if the TPM provider rejects the larger sizes.
+The floor stops retries below the selected size. Vordr warns about RSA-2048 at
+enrollment and on the first affected TPM unlock after restarting the app.
+
+**Block P-256 in Hello** controls the credential Windows can create or use.
+
+| Setting | Effect |
+| --- | --- |
+| **New credentials** (default) | Request P-384, P-521 or RSA. Existing P-256 and older Hello shortcuts can still open. |
+| **All credentials** | Also block existing P-256 credentials and older Hello shortcuts with an unknown signing algorithm. |
+| **Off** | Also offer P-256 as the last choice for new credentials. |
+
+A minimum above 2048 also blocks older Hello records that lack a signing key
+type. Windows Hello needs a compatible credential and PRF support. If enrollment
+fails or policy blocks a shortcut, use the master password. A policy refusal
+doesn't count as a failed PIN attempt.
+
+Settings apply across vaults on this Windows account. Close Settings to save.
+Changing the policy leaves existing keys in place. To replace a shortcut, first
+confirm you know your master password. Set **TPM Unlock** to **Off**, close
+Settings, then reopen Settings and enable your preferred mode. Repeat for each
+vault. TPM + PIN and TPM + Hello require fresh enrollment. If an administrator
+has locked the mode, contact them before replacing the shortcut.
+
 Like a password unlock, every TPM mode warns before opening a vault file older than the
 last one saved on this PC. TPM unlock is a local convenience path on one device, not a
 replacement for backing up your master password.

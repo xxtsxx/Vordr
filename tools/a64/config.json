@@ -190,6 +190,7 @@
     "NCryptFreeObject": 1,
     "NCryptOpenKey": 5,
     "NCryptOpenStorageProvider": 3,
+    "NCryptGetProperty": 6,
     "NCryptSetProperty": 5,
     "OpenClipboard": 1,
     "OpenDesktopW": 4,

@@ -114,7 +114,14 @@ Good security tools tell you both **how they protect you** and **what still depe
 
 ### What about quantum computers?
 
-The `.vordr` vault file itself is well positioned for a post-quantum world: because Vordr is completely offline, there is no public-key network handshake exposed to *"harvest now, decrypt later"* capture, and the vault relies strictly on 256-bit symmetric encryption, 256-bit hashes, and memory-hard password derivation. Shor's algorithm—the quantum breakthrough that threatens RSA and elliptic-curve cryptography—does not apply to symmetric ciphers or hashes, while Grover's algorithm offers at most a theoretical square-root speedup (still leaving 256-bit symmetric keys around 128 bits of effective security, before even counting the severe quantum cost of memory-hard key derivation). Even so, calling the entire application immune to quantum attacks would be inaccurate for two practical reasons: optional **TPM convenience unlock** wraps the local vault key with RSA-2048 inside your PC's TPM chip (hardware binding stops classical key extraction, not a future quantum computer factoring an RSA modulus if an attacker captured both the public key and local wrapped blob), and a weak or short **master password** would be guessed on ordinary hardware long before quantum computing becomes relevant. If you want a strictly symmetric-only, post-quantum posture at rest, leave **TPM Unlock set to Off** and protect your vault with a high-entropy master password or long random passphrase.
+Opening a `.vordr` file with your master password uses Argon2id and AES-256-GCM.
+The optional TPM shortcut uses RSA, and Windows Hello also uses a signing key.
+Vordr prefers RSA-4096, then RSA-3072, and warns when it uses RSA-2048.
+It excludes P-256 from new Hello credentials by default. Larger RSA and
+elliptic-curve keys remain vulnerable to a sufficiently capable quantum computer.
+For the fewest public-key dependencies, leave **TPM Unlock** off and choose a
+long, random master passphrase. See [key settings](docs/USER_GUIDE.md#key-settings)
+and [the P-256 assessment](docs/TRUST.md#public-key-cryptography-and-the-p-256-reports).
 
 Explore **[Why Vordr Earns Trust (`docs/TRUST.md`)](docs/TRUST.md)** for why the architecture was designed this way, how every safety layer works, and how to run the verification suite yourself.
 

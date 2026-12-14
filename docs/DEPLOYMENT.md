@@ -30,9 +30,9 @@ Run these Command Prompt examples in an elevated shell, replacing the filename
 with the package being deployed:
 
 ```bat
-msiexec /i vordr-1.1.1.msi /qn
-msiexec /i vordr-1.1.1.msi /qn VORDR_SECUREUNLOCK=1 VORDR_PWMINLEN=16
-msiexec /x vordr-1.1.1.msi /qn
+msiexec /i vordr-1.1.2.msi /qn
+msiexec /i vordr-1.1.2.msi /qn VORDR_SECUREUNLOCK=1 VORDR_PWMINLEN=16
+msiexec /x vordr-1.1.2.msi /qn
 ```
 
 The package replaces related versions from `0.0.0` through its own version, inclusive,
@@ -133,6 +133,8 @@ controls in the same fail-closed manner):
 
 - `TpmUnlockMode` (`0..3`, default `1`): `0` = Off, `1` = TPM only, `2` = TPM + PIN, `3` = TPM + Windows Hello. When `TpmUnlockMode` is absent, Vordr migrates legacy `TpmUnlock` / `TpmRequireHello` values (`TpmUnlock = 0` -> `0`; `TpmRequireHello = 1` -> `3`; otherwise `1`).
 - `TpmMinMode` (`0..3`, default `0`, **`HKLM`-only**): raises the minimum allowed `TpmUnlockMode` whenever TPM unlock is enabled (`mode != 0`) while still permitting users to turn TPM unlock completely `Off` (`0`), unless `TpmUnlockMode` itself is locked in `HKLM`.
+- `TpmMinRsaBits` (`2048`, `3072`, or `4096`, default `2048`) sets the minimum for TPM wrapping and Hello RSA credential keys. Enrollment tries TPM keys in descending order and never goes below this floor. Values above `2048` also block legacy Hello records with no signing profile.
+- `HelloBlockP256` (`0..2`, default `1`) controls Hello credential signing keys. `1` excludes P-256 for new credentials. `2` also rejects existing P-256 and unclassified Hello credentials. `0` permits P-256 as the last enrollment choice. The RSA floor still applies.
 - `TpmPinMaxAttempts` (`1..20`, default `3`): failed `TPM + PIN` attempts before Vordr deletes the TPM keys and revokes the `HKCU` shortcut.
 - `PinMinLen` (`4..32`, default `6`): minimum scalar length for `VF_PIN` entry fields and `TPM + PIN` enrollment.
 - `PinRejectTrivial` (`0/1`, default `1`): when `1`, blocks saving or enrolling trivial PIN patterns (`000000`, `123456`, `121212`, `123321`); when `0`, allows saving weak PINs in vault entries while still flagging them as Weak in Vault Health.
@@ -174,9 +176,19 @@ also clamps direct registry edits:
 | `ui_anim` | **0** — follow Windows | 0 is valid: follow Windows |
 | `TpmUnlockMode` | **0** — off (corrupt `HKLM` also fails closed to `0`) | 0 is valid: off |
 | `TpmMinMode` | **3** — Hello floor (corrupt `HKLM` also fails closed to `3`) | 0 is valid: no floor |
+| `TpmMinRsaBits` | **4096** for any unsupported size or malformed value | **4096** |
+| `HelloBlockP256` | **2** for any unsupported or malformed value | 0 is valid and allows P-256 |
 | `TpmPinMaxAttempts` | 20 | **3** — the default, not 1 |
 | `PinMinLen` | 32 | **6** when 0; 4 when 1–3 |
 | the 0/1 values | any non-zero reads as 1 | — |
+
+Both key settings follow `HKLM` over `HKCU`. Vordr reads them again on each
+vault open. To require RSA-3072 or better and exclude P-256, set the two
+`REG_DWORD` values `TpmMinRsaBits = 3072` and `HelloBlockP256 = 2` under
+`HKLM\SOFTWARE\Vordr`. Verify master-password access before rollout. Mismatched
+shortcuts stay stored but cannot unlock under this policy. Arrange fresh
+enrollment before locking the mode. Older Vordr builds cannot read v3 Hello
+records and do not enforce the new policy.
 
 `TpmUnlockMode = 2` (`TPM + PIN`) combines an Argon2id-stretched user PIN with dual-slot
 (`S0`/`S1`) pre-commit rotating TPM 2.0 Platform Crypto Provider state keys so `HKCU`
@@ -200,7 +212,7 @@ timeouts, session locking, and download-only attachments. Omitted settings
 remain user-configurable.
 
 ```bat
-msiexec /i vordr-1.1.1.msi /qn ^
+msiexec /i vordr-1.1.2.msi /qn ^
   VORDR_PWMINLEN=16 VORDR_PWMINCLASSES=4 ^
   VORDR_SECUREUNLOCK=1 VORDR_CLIPSECONDS=10 VORDR_IDLELOCKMIN=5 ^
   VORDR_LOCKONWINLOCK=1 VORDR_NOPREVIEW=1 VORDR_LOGLEVEL=2
@@ -305,7 +317,7 @@ the Explorer session rather than assuming the registry write failed.
 From the repository root:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\verify_msi.ps1 -Msi bin\vordr-1.1.1.msi
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\verify_msi.ps1 -Msi bin\vordr-1.1.2.msi
 ```
 
 The verifier reads MSI tables and evaluates component costing without installing.

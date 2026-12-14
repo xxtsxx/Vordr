@@ -21,8 +21,8 @@ flowchart LR
 - [ ] Confirm the selected commit and version resource in `vordr.rc`.
 - [ ] Review changes since the last release, including effects on published versions.
 - [ ] Update user/reference docs and release notes.
-- [ ] Run `tests\run_all.cmd` in a safe test environment. It stops Vordr processes
-  and replaces build outputs; see [Development](DEVELOPMENT.md).
+- [ ] Run `tests\run_all.cmd` in a dedicated checkout. It replaces build outputs.
+  See [Development](DEVELOPMENT.md).
 - [ ] Inspect every stage and skip. Do not treat “ALL STAGES PASSED” with missing
   Python, installer tooling, or desktop checks as complete release evidence.
 - [ ] Exercise GUI unlock, edit/save/retry, lock, preview cleanup, import/export,
