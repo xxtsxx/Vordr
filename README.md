@@ -90,9 +90,9 @@ See the [update guide](docs/USER_GUIDE.md#updates) for portable copies and manag
 
 Choose from **9 color palettes** (3 light, 6 dark, plus *Follow Windows* light/dark switching) and **16 procedural backdrops** (plus *Flat*), all rendered cleanly offline without flicker:
 
-| Sepia · Intaglio print (Main screen) | Solarized · Tattoo (Settings) |
+| Sepia · Intaglio print (Main screen) | OLED Black · Guardian sigil (Settings) |
 | :---: | :---: |
-| ![Vordr main screen in Sepia palette with Intaglio print backdrop showing Vault Health overview and bottom glass status pane](docs/screenshots/home-overview.png) | ![Vordr Settings screen in Solarized palette with Tattoo backdrop](docs/screenshots/settings.png) |
+| ![Vordr main screen in Sepia palette with Intaglio print backdrop showing Vault Health overview and bottom glass status pane](docs/screenshots/home-overview.png) | ![Vordr Settings sidebar with TPM and Windows Hello key policies in OLED Black with the Guardian sigil](docs/screenshots/settings.png) |
 
 <p align="center">
   <img src="docs/screenshots/pwgen-dialog.png" alt="Vordr centered password generator over Midnight palette with Corner mosaic backdrop" width="660">
